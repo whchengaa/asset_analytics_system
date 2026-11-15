@@ -1,0 +1,15 @@
+[weekday]
+watchlist = "config/watchlist.json"
+report_config = "config/weekday_report.toml"
+metric_workers = 2
+batch_size = 64
+chart_workers = 2
+active_screens = []
+
+[weekend]
+registry = "data/universe/registry/latest.json"
+report_config = "config/report.toml"
+universe_config = "config/universe.toml"
+metric_workers = 2
+batch_size = 128
+active_screens = []

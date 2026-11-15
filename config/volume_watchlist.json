@@ -1,0 +1,57 @@
+[
+  {
+    "symbol": "AAOI",
+    "category": "Optic",
+    "enabled": true
+  },
+  {
+    "symbol": "AXTI",
+    "category": "Optic",
+    "enabled": true
+  },
+  {
+    "symbol": "AEHR",
+    "category": "Optic",
+    "enabled": true
+  },
+  {
+    "symbol": "TSEM",
+    "category": "Optic",
+    "enabled": true
+  },
+  {
+    "symbol": "NOK",
+    "category": "Optic",
+    "enabled": true
+  },
+  {
+    "symbol": "COHR",
+    "category": "Optic",
+    "enabled": true
+  },
+  {
+    "symbol": "GLW",
+    "category": "Optic",
+    "enabled": true
+  },
+  {
+    "symbol": "VRT",
+    "category": "AI",
+    "enabled": true
+  },
+  {
+    "symbol": "ASML",
+    "category": "Equipment",
+    "enabled": true
+  },
+  {
+    "symbol": "GEV",
+    "category": "Power",
+    "enabled": true
+  },
+  {
+    "symbol": "TXN",
+    "category": "Power",
+    "enabled": true
+  }
+]

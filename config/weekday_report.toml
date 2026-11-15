@@ -1,0 +1,12 @@
+[report]
+timeframe = "daily"
+export_timeframes = ["daily", "weekly"]
+display_months = 6
+ma_windows = [200, 150, 50, 20, 10]
+show_bollinger = true
+price_basis = "adjusted"
+data_mode = "cache_only"
+output_mode = "images_csv"
+pdf_charts_per_page = 9
+chart_series_cache = true
+chart_workers = 2

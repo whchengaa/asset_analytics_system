@@ -1,0 +1,197 @@
+# Maintained histories. Independent from config/watchlist.json (report contents).
+# Custom group names are allowed. Add a supported market in list mode;
+# all_listed discovery currently supports US/HK equities and ETFs only.
+schema_version = 1
+
+[history]
+years = 10
+interval = "1d"
+overlap_days = 14
+close_delay_minutes = 60
+
+[discovery]
+refresh_hours = 24.0
+allow_stale_sources = false
+
+[download]
+workers = 16
+batch_size = 10
+max_backfill_symbols_per_run = 200
+# Per-symbol checkpoints remain durable; full asset checks follow each bounded run.
+# This is a checkpoint limit, not a listing limit. Process every eligible symbol:
+# market-analysis prices backfill --until-done
+max_attempts = 3
+timeout_seconds = 20.0
+retry_backoff_seconds = 5.0
+failed_symbol_cooldown_hours = 24.0
+# Retain original responses and rejected rows with reasons; cache only valid rows.
+quarantine_invalid_rows = true
+
+[rate_limit]
+# Request spacing used in the November 14 full-universe run.
+# Applied to actual HTTP sends, including authentication/retries/redirects.
+min_request_interval_seconds = 0.125
+request_jitter_seconds = 0.125
+max_requests_per_run = 500
+stop_on_rate_limit = true
+cooldown_minutes = 30.0
+max_cooldown_minutes = 240.0
+
+[calibration]
+# No calibration is performed by backfill/update. Explicit command + opt-in only.
+enabled = false
+worker_candidates = [1, 2, 3]
+sample_symbols = 10
+repeats = 2
+max_requests = 150
+minimum_throughput_gain_percent = 10.0
+
+[selection]
+# Additions are Yahoo-validated; exclusions always win across all groups.
+include_symbols = []
+exclude_symbols = []
+
+[groups.us_equities]
+enabled = true
+market = "US"
+asset_type = "equity"
+mode = "all_listed"
+include_adrs = true
+include_reits = true
+include_preferred = false
+
+[groups.us_etfs]
+enabled = true
+market = "US"
+asset_type = "etf"
+mode = "all_listed"
+
+[groups.hk_equities]
+enabled = true
+market = "HK"
+asset_type = "equity"
+mode = "all_listed"
+include_reits = true
+
+[groups.hk_etfs]
+enabled = true
+market = "HK"
+asset_type = "etf"
+mode = "all_listed"
+
+[groups.major_fx]
+enabled = true
+market = "FX"
+asset_type = "fx"
+mode = "list"
+symbols = ["EURUSD=X", "GBPUSD=X", "AUDUSD=X", "NZDUSD=X", "JPY=X", "CAD=X", "CHF=X", "USDHKD=X", "CNY=X"]
+
+[groups.sovereign_yields]
+enabled = true
+market = "US"
+asset_type = "sovereign_yield"
+mode = "list"
+# Raw provider levels are preserved; no assumed percent scaling/conversion.
+symbols = ["^IRX", "^FVX", "^TNX", "^TYX"]
+
+[groups.sovereign_bond_etfs]
+enabled = true
+market = "US"
+asset_type = "etf"
+mode = "list"
+# Listing market is US; the two funds have different geographic exposure.
+symbols = ["GOVT", "IGOV"]
+
+[groups.crypto]
+enabled = true
+market = "CRYPTO"
+asset_type = "crypto"
+mode = "list"
+# CoinGecko overall ranks 1-100 only; 75 verified Yahoo USD matches after exclusions.
+# Excludes stablecoins, yield-bearing stablecoins and gold-backed tokens.
+# Ranked snapshot and matching evidence: /Users/calvin/Documents/investment-analysis/asset_analytics_system/output/research/market_coverage/crypto_top100_20261108T081501Z/coingecko_top100_filtered_yahoo.csv
+symbols = [
+  "BTC-USD",
+  "ETH-USD",
+  "BNB-USD",
+  "XRP-USD",
+  "SOL-USD",
+  "TRX-USD",
+  "FIGRHELOC-USD",
+  "ZEC-USD",
+  "HYPE32196-USD",
+  "XMR-USD",
+  "DOGE-USD",
+  "WBT-USD",
+  "LEO-USD",
+  "LINK-USD",
+  "ADA-USD",
+  "XLM-USD",
+  "BCH-USD",
+  "NEAR-USD",
+  "UNI7083-USD",
+  "LTC-USD",
+  "RAIN38341-USD",
+  "CC37263-USD",
+  "AVAX-USD",
+  "SUI20947-USD",
+  "GRAM-USD",
+  "HBAR-USD",
+  "QNT-USD",
+  "SHIB-USD",
+  "TAO22974-USD",
+  "CRO-USD",
+  "OKB-USD",
+  "ENA-USD",
+  "PEPE24478-USD",
+  "AAVE-USD",
+  "BTW39158-USD",
+  "M35491-USD",
+  "ONDO-USD",
+  "ASTER36341-USD",
+  "PUMP36507-USD",
+  "DOT-USD",
+  "MNT27075-USD",
+  "SKY33038-USD",
+  "MORPHO34104-USD",
+  "WLFI33251-USD",
+  "HTX-USD",
+  "ICP-USD",
+  "WLD-USD",
+  "BGB-USD",
+  "ARB11841-USD",
+  "JST-USD",
+  "ETC-USD",
+  "GT-USD",
+  "VVV35509-USD",
+  "KCS-USD",
+  "POL28321-USD",
+  "ALGO-USD",
+  "PI35697-USD",
+  "INJ-USD",
+  "RENDER-USD",
+  "KAS-USD",
+  "LIT39125-USD",
+  "JUP29210-USD",
+  "ATOM-USD",
+  "NEXO-USD",
+  "NIGHT39064-USD",
+  "PEARL41876-USD",
+  "FIL-USD",
+  "ZRO26997-USD",
+  "STX4847-USD",
+  "XDC-USD",
+  "CAKE-USD",
+  "DASH-USD",
+  "ETHFI-USD",
+  "BDX-USD",
+  "APT21794-USD",
+]
+
+# Example custom market group (uncomment to enable):
+# [groups.japan_watchlist]
+# enabled = true
+# market = "JP"
+# asset_type = "equity"
+# mode = "list"
+# symbols = ["7203.T", "6758.T", "9984.T"]

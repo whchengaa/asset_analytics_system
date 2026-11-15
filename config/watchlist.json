@@ -1,0 +1,1022 @@
+[
+  {
+    "symbol": "TASK",
+    "category": "Robotic Data",
+    "enabled": true
+  },
+  {
+    "symbol": "U",
+    "category": "Robotic Data",
+    "enabled": true
+  },
+  {
+    "symbol": "BKSY",
+    "category": "Robotic Data",
+    "enabled": true
+  },
+  {
+    "symbol": "MBLY",
+    "category": "Robotic Data",
+    "enabled": true
+  },
+  {
+    "symbol": "KDK",
+    "category": "Robotic Data",
+    "enabled": true
+  },
+  {
+    "symbol": "AUR",
+    "category": "Robotic Data",
+    "enabled": true
+  },
+  {
+    "symbol": "PONY",
+    "category": "Robotic Data",
+    "enabled": true
+  },
+  {
+    "symbol": "WRD",
+    "category": "Robotic Data",
+    "enabled": true
+  },
+  {
+    "symbol": "REKR",
+    "category": "Robotic Data",
+    "enabled": true
+  },
+  {
+    "symbol": "SPIR",
+    "category": "Robotic Data",
+    "enabled": true
+  },
+  {
+    "symbol": "INOD",
+    "category": "Robotic Data",
+    "enabled": true
+  },
+  {
+    "symbol": "AMBA",
+    "category": "Robotic",
+    "enabled": true
+  },
+  {
+    "symbol": "BSY",
+    "category": "Robotic",
+    "enabled": true
+  },
+  {
+    "symbol": "BBAI",
+    "category": "Robotic",
+    "enabled": true
+  },
+  {
+    "symbol": "BB",
+    "category": "Robotic",
+    "enabled": true
+  },
+  {
+    "symbol": "BOT",
+    "category": "Robotic",
+    "enabled": true
+  },
+  {
+    "symbol": "KOID",
+    "category": "Robotic",
+    "enabled": true
+  },
+  {
+    "symbol": "GEV",
+    "category": "Power Equipment",
+    "enabled": true
+  },
+  {
+    "symbol": "SIEGY",
+    "category": "Power Equipment",
+    "enabled": true
+  },
+  {
+    "symbol": "ABBNY",
+    "category": "Power Equipment",
+    "enabled": true
+  },
+  {
+    "symbol": "SBGSY",
+    "category": "Power Equipment",
+    "enabled": true
+  },
+  {
+    "symbol": "ETN",
+    "category": "Power Equipment",
+    "enabled": true
+  },
+  {
+    "symbol": "HTHIY",
+    "category": "Power Equipment",
+    "enabled": true
+  },
+  {
+    "symbol": "MPWR",
+    "category": "Power Equipment",
+    "enabled": true
+  },
+  {
+    "symbol": "VICR",
+    "category": "Power Equipment",
+    "enabled": true
+  },
+  {
+    "symbol": "CEG",
+    "category": "Power Plant",
+    "enabled": true
+  },
+  {
+    "symbol": "VST",
+    "category": "Power Plant",
+    "enabled": true
+  },
+  {
+    "symbol": "OKLO",
+    "category": "Power Plant",
+    "enabled": true
+  },
+  {
+    "symbol": "BE",
+    "category": "Cell",
+    "enabled": true
+  },
+  {
+    "symbol": "FSLR",
+    "category": "Cell",
+    "enabled": true
+  },
+  {
+    "symbol": "PLUG",
+    "category": "Cell",
+    "enabled": true
+  },
+  {
+    "symbol": "TE",
+    "category": "Cell",
+    "enabled": true
+  },
+  {
+    "symbol": "FCEL",
+    "category": "Cell",
+    "enabled": true
+  },
+  {
+    "symbol": "CSIQ",
+    "category": "Cell",
+    "enabled": true
+  },
+  {
+    "symbol": "BLDP",
+    "category": "Cell",
+    "enabled": true
+  },
+  {
+    "symbol": "TOYO",
+    "category": "Cell",
+    "enabled": true
+  },
+  {
+    "symbol": "RKLB",
+    "category": "Space",
+    "enabled": true
+  },
+  {
+    "symbol": "ASTS",
+    "category": "Space",
+    "enabled": true
+  },
+  {
+    "symbol": "RDW",
+    "category": "Space",
+    "enabled": true
+  },
+  {
+    "symbol": "PL",
+    "category": "Space",
+    "enabled": true
+  },
+  {
+    "symbol": "MDA",
+    "category": "Space",
+    "enabled": true
+  },
+  {
+    "symbol": "MRCY",
+    "category": "Space",
+    "enabled": true
+  },
+  {
+    "symbol": "LUNR",
+    "category": "Space",
+    "enabled": true
+  },
+  {
+    "symbol": "HXL",
+    "category": "Space",
+    "enabled": true
+  },
+  {
+    "symbol": "TXT",
+    "category": "Space",
+    "enabled": true
+  },
+  {
+    "symbol": "VOYG",
+    "category": "Space",
+    "enabled": true
+  },
+  {
+    "symbol": "LHX",
+    "category": "Space",
+    "enabled": true
+  },
+  {
+    "symbol": "CDNS",
+    "category": "Other AI",
+    "enabled": true
+  },
+  {
+    "symbol": "SNPS",
+    "category": "Other AI",
+    "enabled": true
+  },
+  {
+    "symbol": "VRT",
+    "category": "Other AI",
+    "enabled": true
+  },
+  {
+    "symbol": "IONQ",
+    "category": "Other",
+    "enabled": true
+  },
+  {
+    "symbol": "JOBY",
+    "category": "Other",
+    "enabled": true
+  },
+  {
+    "symbol": "XMTR",
+    "category": "RoboticC",
+    "enabled": true
+  },
+  {
+    "symbol": "PRLB",
+    "category": "RoboticC",
+    "enabled": true
+  },
+  {
+    "symbol": "6324.T",
+    "category": "RoboticC",
+    "enabled": true
+  },
+  {
+    "symbol": "108490.KQ",
+    "category": "RoboticC",
+    "enabled": true
+  },
+  {
+    "symbol": "HSAI",
+    "category": "RoboticC",
+    "enabled": true
+  },
+  {
+    "symbol": "OUST",
+    "category": "RoboticC",
+    "enabled": true
+  },
+  {
+    "symbol": "6954.T",
+    "category": "RoboticC",
+    "enabled": true
+  },
+  {
+    "symbol": "005380.KS",
+    "category": "RoboticC",
+    "enabled": true
+  },
+  {
+    "symbol": "6103.T",
+    "category": "RoboticC",
+    "enabled": true
+  },
+  {
+    "symbol": "6141.T",
+    "category": "RoboticC",
+    "enabled": true
+  },
+  {
+    "symbol": "PTC",
+    "category": "RoboticC",
+    "enabled": true
+  },
+  {
+    "symbol": "ADSK",
+    "category": "RoboticC",
+    "enabled": true
+  },
+  {
+    "symbol": "DRAM",
+    "category": "Memory",
+    "enabled": true
+  },
+  {
+    "symbol": "DISK",
+    "category": "Memory",
+    "enabled": true
+  },
+  {
+    "symbol": "005930.KS",
+    "category": "Memory",
+    "enabled": true
+  },
+  {
+    "symbol": "000660.KS",
+    "category": "Memory",
+    "enabled": true
+  },
+  {
+    "symbol": "SKHY",
+    "category": "Memory",
+    "enabled": true
+  },
+  {
+    "symbol": "MU",
+    "category": "Memory",
+    "enabled": true
+  },
+  {
+    "symbol": "285A.T",
+    "category": "Memory",
+    "enabled": true
+  },
+  {
+    "symbol": "SNDK",
+    "category": "Memory",
+    "enabled": true
+  },
+  {
+    "symbol": "WDC",
+    "category": "Memory",
+    "enabled": true
+  },
+  {
+    "symbol": "STX",
+    "category": "Memory",
+    "enabled": true
+  },
+  {
+    "symbol": "SIMO",
+    "category": "Memory",
+    "enabled": true
+  },
+  {
+    "symbol": "MRVL",
+    "category": "Optic",
+    "enabled": true
+  },
+  {
+    "symbol": "GLW",
+    "category": "Optic",
+    "enabled": true
+  },
+  {
+    "symbol": "COHR",
+    "category": "Optic",
+    "enabled": true
+  },
+  {
+    "symbol": "NOK",
+    "category": "Optic",
+    "enabled": true
+  },
+  {
+    "symbol": "CIEN",
+    "category": "Optic",
+    "enabled": true
+  },
+  {
+    "symbol": "LITE",
+    "category": "Optic",
+    "enabled": true
+  },
+  {
+    "symbol": "CRDO",
+    "category": "Optic",
+    "enabled": true
+  },
+  {
+    "symbol": "TSEM",
+    "category": "Optic",
+    "enabled": true
+  },
+  {
+    "symbol": "FN",
+    "category": "Optic",
+    "enabled": true
+  },
+  {
+    "symbol": "VIAV",
+    "category": "Optic",
+    "enabled": true
+  },
+  {
+    "symbol": "AAOI",
+    "category": "Optic",
+    "enabled": true
+  },
+  {
+    "symbol": "SLOIF",
+    "category": "Optic",
+    "enabled": true
+  },
+  {
+    "symbol": "AXTI",
+    "category": "Optic",
+    "enabled": true
+  },
+  {
+    "symbol": "AEHR",
+    "category": "Optic",
+    "enabled": true
+  },
+  {
+    "symbol": "SIVEF",
+    "category": "Optic",
+    "enabled": true
+  },
+  {
+    "symbol": "POET",
+    "category": "Optic",
+    "enabled": true
+  },
+  {
+    "symbol": "CBRS",
+    "category": "CPU/GPU",
+    "enabled": true
+  },
+  {
+    "symbol": "ARM",
+    "category": "CPU/GPU",
+    "enabled": true
+  },
+  {
+    "symbol": "AMD",
+    "category": "CPU/GPU",
+    "enabled": true
+  },
+  {
+    "symbol": "INTC",
+    "category": "CPU/GPU",
+    "enabled": true
+  },
+  {
+    "symbol": "QCOM",
+    "category": "CPU/GPU",
+    "enabled": true
+  },
+  {
+    "symbol": "DELL",
+    "category": "AI Server",
+    "enabled": true
+  },
+  {
+    "symbol": "HPE",
+    "category": "AI Server",
+    "enabled": true
+  },
+  {
+    "symbol": "SMCI",
+    "category": "AI Server",
+    "enabled": true
+  },
+  {
+    "symbol": "PENG",
+    "category": "AI Server",
+    "enabled": true
+  },
+  {
+    "symbol": "ORCL",
+    "category": "NeoCloud",
+    "enabled": true
+  },
+  {
+    "symbol": "NBIS",
+    "category": "NeoCloud",
+    "enabled": true
+  },
+  {
+    "symbol": "CRWV",
+    "category": "NeoCloud",
+    "enabled": true
+  },
+  {
+    "symbol": "IREN",
+    "category": "NeoCloud",
+    "enabled": true
+  },
+  {
+    "symbol": "HUT",
+    "category": "NeoCloud",
+    "enabled": true
+  },
+  {
+    "symbol": "RIOT",
+    "category": "NeoCloud",
+    "enabled": true
+  },
+  {
+    "symbol": "CIFR",
+    "category": "NeoCloud",
+    "enabled": true
+  },
+  {
+    "symbol": "WULF",
+    "category": "NeoCloud",
+    "enabled": true
+  },
+  {
+    "symbol": "CORZ",
+    "category": "NeoCloud",
+    "enabled": true
+  },
+  {
+    "symbol": "CLSK",
+    "category": "NeoCloud",
+    "enabled": true
+  },
+  {
+    "symbol": "BTDR",
+    "category": "NeoCloud",
+    "enabled": true
+  },
+  {
+    "symbol": "KEEL",
+    "category": "NeoCloud",
+    "enabled": true
+  },
+  {
+    "symbol": "SHAZ",
+    "category": "NeoCloud",
+    "enabled": true
+  },
+  {
+    "symbol": "WYFI",
+    "category": "NeoCloud",
+    "enabled": true
+  },
+  {
+    "symbol": "HIVE",
+    "category": "NeoCloud",
+    "enabled": true
+  },
+  {
+    "symbol": "DGXX",
+    "category": "NeoCloud",
+    "enabled": true
+  },
+  {
+    "symbol": "AMKR",
+    "category": "Packaging",
+    "enabled": true
+  },
+  {
+    "symbol": "BESIY",
+    "category": "Packaging",
+    "enabled": true
+  },
+  {
+    "symbol": "ASX",
+    "category": "Packaging",
+    "enabled": true
+  },
+  {
+    "symbol": "TXN",
+    "category": "Power Semi",
+    "enabled": true
+  },
+  {
+    "symbol": "IFNNY",
+    "category": "Power Semi",
+    "enabled": true
+  },
+  {
+    "symbol": "ON",
+    "category": "Power Semi",
+    "enabled": true
+  },
+  {
+    "symbol": "STM",
+    "category": "Power Semi",
+    "enabled": true
+  },
+  {
+    "symbol": "ALGM",
+    "category": "Power Semi",
+    "enabled": true
+  },
+  {
+    "symbol": "ACLS",
+    "category": "Power Semi",
+    "enabled": true
+  },
+  {
+    "symbol": "NVTS",
+    "category": "Power Semi",
+    "enabled": true
+  },
+  {
+    "symbol": "WOLF",
+    "category": "Power Semi",
+    "enabled": true
+  },
+  {
+    "symbol": "ASML",
+    "category": "Semi Equipment",
+    "enabled": true
+  },
+  {
+    "symbol": "AMAT",
+    "category": "Semi Equipment",
+    "enabled": true
+  },
+  {
+    "symbol": "LRCX",
+    "category": "Semi Equipment",
+    "enabled": true
+  },
+  {
+    "symbol": "KLAC",
+    "category": "Semi Equipment",
+    "enabled": true
+  },
+  {
+    "symbol": "TER",
+    "category": "Semi Equipment",
+    "enabled": true
+  },
+  {
+    "symbol": "VECO",
+    "category": "Semi Equipment",
+    "enabled": true
+  },
+  {
+    "symbol": "6981.T",
+    "category": "Semi Material",
+    "enabled": true
+  },
+  {
+    "symbol": "4062.T",
+    "category": "Semi Material",
+    "enabled": true
+  },
+  {
+    "symbol": "4004.T",
+    "category": "Semi Material",
+    "enabled": true
+  },
+  {
+    "symbol": "5706.T",
+    "category": "Semi Material",
+    "enabled": true
+  },
+  {
+    "symbol": "IGV",
+    "category": "SaaS",
+    "enabled": true
+  },
+  {
+    "symbol": "PLTR",
+    "category": "SaaS",
+    "enabled": true
+  },
+  {
+    "symbol": "PANW",
+    "category": "SaaS",
+    "enabled": true
+  },
+  {
+    "symbol": "CRWD",
+    "category": "SaaS",
+    "enabled": true
+  },
+  {
+    "symbol": "SHOP",
+    "category": "SaaS",
+    "enabled": true
+  },
+  {
+    "symbol": "CRM",
+    "category": "SaaS",
+    "enabled": true
+  },
+  {
+    "symbol": "NOW",
+    "category": "SaaS",
+    "enabled": true
+  },
+  {
+    "symbol": "ADBE",
+    "category": "SaaS",
+    "enabled": true
+  },
+  {
+    "symbol": "SNOW",
+    "category": "SaaS",
+    "enabled": true
+  },
+  {
+    "symbol": "APP",
+    "category": "SaaS",
+    "enabled": true
+  },
+  {
+    "symbol": "NET",
+    "category": "SaaS",
+    "enabled": true
+  },
+  {
+    "symbol": "INTU",
+    "category": "SaaS",
+    "enabled": true
+  },
+  {
+    "symbol": "DDOG",
+    "category": "SaaS",
+    "enabled": true
+  },
+  {
+    "symbol": "OKTA",
+    "category": "SaaS",
+    "enabled": true
+  },
+  {
+    "symbol": "MDB",
+    "category": "SaaS",
+    "enabled": true
+  },
+  {
+    "symbol": "LDOS",
+    "category": "SaaS",
+    "enabled": true
+  },
+  {
+    "symbol": "FIG",
+    "category": "SaaS",
+    "enabled": true
+  },
+  {
+    "symbol": "FROG",
+    "category": "SaaS",
+    "enabled": true
+  },
+  {
+    "symbol": "GTLB",
+    "category": "SaaS",
+    "enabled": true
+  },
+  {
+    "symbol": "FSLY",
+    "category": "SaaS",
+    "enabled": true
+  },
+  {
+    "symbol": "WIX",
+    "category": "SaaS",
+    "enabled": true
+  },
+  {
+    "symbol": "^VIX",
+    "category": "Macro",
+    "enabled": true
+  },
+  {
+    "symbol": "DX-Y.NYB",
+    "category": "Macro",
+    "enabled": true
+  },
+  {
+    "symbol": "^TYX",
+    "category": "Macro",
+    "enabled": true
+  },
+  {
+    "symbol": "^TNX",
+    "category": "Macro",
+    "enabled": true
+  },
+  {
+    "symbol": "SPY",
+    "category": "Macro",
+    "enabled": true
+  },
+  {
+    "symbol": "MAGS",
+    "category": "Macro",
+    "enabled": true
+  },
+  {
+    "symbol": "XMAG",
+    "category": "Macro",
+    "enabled": true
+  },
+  {
+    "symbol": "QQQ",
+    "category": "Macro",
+    "enabled": true
+  },
+  {
+    "symbol": "IWM",
+    "category": "Macro",
+    "enabled": true
+  },
+  {
+    "symbol": "PTF",
+    "category": "Macro",
+    "enabled": true
+  },
+  {
+    "symbol": "SOXX",
+    "category": "Macro",
+    "enabled": true
+  },
+  {
+    "symbol": "^KS11",
+    "category": "Macro",
+    "enabled": true
+  },
+  {
+    "symbol": "^HSI",
+    "category": "Macro",
+    "enabled": true
+  },
+  {
+    "symbol": "HSTECH.HK",
+    "category": "Macro",
+    "enabled": true
+  },
+  {
+    "symbol": "XLE",
+    "category": "Commodity",
+    "enabled": true
+  },
+  {
+    "symbol": "CL=F",
+    "category": "Commodity",
+    "enabled": true
+  },
+  {
+    "symbol": "BWET",
+    "category": "Commodity",
+    "enabled": true
+  },
+  {
+    "symbol": "MGC=F",
+    "category": "Commodity",
+    "enabled": true
+  },
+  {
+    "symbol": "SI=F",
+    "category": "Commodity",
+    "enabled": true
+  },
+  {
+    "symbol": "QC=F",
+    "category": "Commodity",
+    "enabled": true
+  },
+  {
+    "symbol": "ZC=F",
+    "category": "Commodity",
+    "enabled": true
+  },
+  {
+    "symbol": "ZW=F",
+    "category": "Commodity",
+    "enabled": true
+  },
+  {
+    "symbol": "ZS=F",
+    "category": "Commodity",
+    "enabled": true
+  },
+  {
+    "symbol": "ZR=F",
+    "category": "Commodity",
+    "enabled": true
+  },
+  {
+    "symbol": "BTC-USD",
+    "category": "Crypto",
+    "enabled": true
+  },
+  {
+    "symbol": "ETH-USD",
+    "category": "Crypto",
+    "enabled": true
+  },
+  {
+    "symbol": "SOL-USD",
+    "category": "Crypto",
+    "enabled": true
+  },
+  {
+    "symbol": "BNB-USD",
+    "category": "Crypto",
+    "enabled": true
+  },
+  {
+    "symbol": "HYPE32196-USD",
+    "category": "Crypto",
+    "enabled": true
+  },
+  {
+    "symbol": "PURR",
+    "category": "Crypto",
+    "enabled": true
+  },
+  {
+    "symbol": "HOOD",
+    "category": "Crypto",
+    "enabled": true
+  },
+  {
+    "symbol": "COIN",
+    "category": "Crypto",
+    "enabled": true
+  },
+  {
+    "symbol": "CRCL",
+    "category": "Crypto",
+    "enabled": true
+  },
+  {
+    "symbol": "MSTR",
+    "category": "Crypto",
+    "enabled": true
+  },
+  {
+    "symbol": "BMNR",
+    "category": "Crypto",
+    "enabled": true
+  },
+  {
+    "symbol": "STRC",
+    "category": "Crypto",
+    "enabled": true
+  },
+  {
+    "symbol": "NVDA",
+    "category": "BigTech",
+    "enabled": true
+  },
+  {
+    "symbol": "GOOG",
+    "category": "BigTech",
+    "enabled": true
+  },
+  {
+    "symbol": "AAPL",
+    "category": "BigTech",
+    "enabled": true
+  },
+  {
+    "symbol": "MSFT",
+    "category": "BigTech",
+    "enabled": true
+  },
+  {
+    "symbol": "SPCX",
+    "category": "BigTech",
+    "enabled": true
+  },
+  {
+    "symbol": "AMZN",
+    "category": "BigTech",
+    "enabled": true
+  },
+  {
+    "symbol": "TSM",
+    "category": "BigTech",
+    "enabled": true
+  },
+  {
+    "symbol": "AVGO",
+    "category": "BigTech",
+    "enabled": true
+  },
+  {
+    "symbol": "META",
+    "category": "BigTech",
+    "enabled": true
+  },
+  {
+    "symbol": "TSLA",
+    "category": "BigTech",
+    "enabled": true
+  }
+]

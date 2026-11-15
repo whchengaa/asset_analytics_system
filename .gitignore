@@ -1,0 +1,41 @@
+# Source code, tests, and project documentation and configuration
+*
+!*/
+!/.gitignore
+!/.python-version
+!/README.md
+!/pyproject.toml
+!/requirements-market-report.txt
+!/uv.lock
+!/*.py
+!/config/**/*.toml
+!/config/watchlist.json
+!/config/volume_watchlist.json
+!/docs/**/*.md
+!/src/**/*.py
+!/src/**/*.mjs
+!/src/**/*.swift
+!/tests/**/*.py
+!/tests/**/*.mjs
+!/migration/source_ingestion/*.py
+
+# Local data, charts, generated reports, and PDFs
+/data/
+/charts/
+/output/
+/reddit/
+/reports/
+/pdf/
+*.[Pp][Dd][Ff]
+
+# Local environments and build caches
+.venv/
+venv/
+__pycache__/
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/
+build/
+dist/
+*.egg-info/
+node_modules/

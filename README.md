@@ -1,0 +1,338 @@
+# Market analysis
+
+Source-collection and export utilities also live here, in the independent `source_ingestion` package. Run `uv run --extra sources source-ingestion sources list`; edit `config/sources.toml` for source settings. See [source ingestion commands, browser workflow and migration](docs/source_ingestion.md). Captured articles, posts, images and PDFs remain in their original source archives. Market commands and storage below are unchanged.
+
+The market-price project now lives entirely in this directory. The two notebooks were replaced by regular Python entry points, and reusable code is an installable `market_analysis` package. Daily/weekly datasets, research artifacts, generated charts and published reports have been relocated here.
+
+## Layout
+
+```text
+asset_analytics_system/
+├── pyproject.toml
+├── market_chart_report.py          # former market_chart_report.ipynb workflow
+├── volume_price_checker.py         # former volume_price_checker.ipynb workflow
+├── config/
+│   ├── report.toml                 # notebook settings, including 9 charts/PDF page
+│   ├── watchlist.json              # complete original watchlist and enabled flags
+│   └── volume_watchlist.json       # original 11-ticker volume checker input
+├── src/market_analysis/
+│   ├── config.py, paths.py, constants.py
+│   ├── instruments.py, calendars.py
+│   ├── provider.py                 # sole Yahoo network adapter
+│   ├── cache.py, prices.py         # checksummed raw cache, adjustments, indicators
+│   ├── engine.py                   # incremental updates and completed sessions
+│   ├── charts.py                   # authoritative price/volume/RSI renderer + exports
+│   ├── plans.py, valuations.py
+│   ├── screening.py, volume.py     # reusable research features and volume ranking
+│   ├── workflows.py, cli.py
+│   ├── storage.py, assets.py       # atomic writes and exact-content deduplication
+│   └── reports/
+│       ├── prices.py, charts.py    # daily/weekly benchmark and chart workflows
+│       ├── context.py, history.py  # saved-input helpers and validated history lookup
+│       ├── render.py               # source-linked Markdown → PDF
+│       ├── trade_charts.py         # structural plans using the same chart renderer
+│       ├── registry.py
+│       └── recipes/                # preserved dated analyses, prose and PDF builders
+├── data/
+│   ├── market_cache/              # one active Yahoo price/metadata/valuation cache
+│   └── objects/                   # unique captured CSV/Parquet/cache-JSON objects
+├── charts/objects/                # unique captured chart/image objects
+├── output/
+│   ├── daily/, weekly/            # historical report inputs and artifact aliases
+│   ├── research/                  # research snapshots and derived metrics
+│   ├── reports/                   # published reports and Markdown source
+│   ├── pdf/, qa/, work/           # research PDFs, visual QA, build work
+│   ├── market_report_*/           # retained standard report runs
+│   └── validation/                # refactor smoke-test exports and logs
+├── migration/                     # relocations, asset hashes and preservation audits
+└── tests/
+```
+
+Actual captured price data and images are stored once in the object directories. Relative symlinks preserve historical filenames and Markdown image references. These are aliases to local files inside this directory, not duplicate copies or network links. Keep symlinks when copying this project.
+
+The Git repository contains the source, tests, configuration, and documentation. Market data, charts, generated reports, and migration records are stored locally. Restore those artifacts separately when running historical workflows from a fresh checkout. In the original workspace, the `python_scripts` symlink keeps existing absolute paths in archived reports working.
+
+## Install
+
+Use `uv` to manage Python versions and this project's isolated environment. Python 3.12 is selected in `.python-version`; the package supports Python 3.11 or newer. Keep Apple's `/usr/bin/python3` unchanged.
+
+```bash
+brew install uv
+uv python install 3.12
+cd /Users/calvin/Documents/investment-analysis/asset_analytics_system
+uv sync --extra reports
+uv run --extra reports market-analysis report
+```
+
+The first two commands are a one-time Mac setup. `uv sync` creates `.venv/` here, installs this project and its dependencies, and writes `uv.lock`. Keep `.python-version`, `pyproject.toml` and `uv.lock` with the project; `.venv/` is generated and ignored. The interpreter is managed by `uv` independently of other projects. This setup has no dependency on another project's virtual environment.
+
+Run commands as `uv run --extra reports market-analysis ...` from this directory. If you prefer ordinary `python` commands, activate the local environment with `source .venv/bin/activate`; then `python market_chart_report.py` and `market-analysis report` use it. When using `uv run` afterward, retain `--extra reports` for PDF report recipes so their optional packages stay installed.
+
+These are setup instructions; a project environment is created only when you run `uv sync`. Installing `uv` does not replace Apple's Python or require upgrading a global Python for every project.
+
+`pyproject.toml` is the dependency source of truth. `requirements-market-report.txt` is only a compatibility entry for installation **from this directory**. Jupyter, IPython, notebook execution and automatic runtime package installation are no longer needed.
+
+Markdown-to-PDF commands additionally need `pandoc` on PATH. The source-indexing recipe needs Poppler's `pdftotext`; it can also use `MARKET_ANALYSIS_PDFTOTEXT` or an installed Codex runtime's bundled binary. Report fonts use Matplotlib's bundled fonts where the old scripts used machine-specific font paths.
+
+Editable installs work from any working directory. A wheel installation can locate this checkout from its working directory; otherwise set `MARKET_ANALYSIS_HOME` to the absolute path of this `asset_analytics_system` directory. Data and output defaults are anchored here, and CLI artifact paths are checked against this boundary.
+
+## Run charts and reports
+
+Edit `config/watchlist.json` and `config/report.toml`, then run the following with the local environment activated (or prefix each command with `uv run --extra reports`):
+
+```bash
+market-analysis report
+market-analysis report --mode cache_only --output-mode images_csv
+market-analysis report --timeframes daily weekly --png --html
+market-analysis report --watchlist /path/to/trade_plan.csv --chart-mode entry_plan --mode cache_only
+market-analysis report --filter-categories BigTech --sort-column 'vs 50D %' --preview-page 1
+```
+
+Without installing the package, the entry points also work from the parent workspace in an environment with the declared dependencies:
+
+```bash
+python asset_analytics_system/market_chart_report.py --mode cache_only --output-mode images_csv
+python asset_analytics_system/volume_price_checker.py --mode cache_only
+```
+
+Standard inputs accept the preserved JSON watchlist, a simple CSV (`symbol,category,enabled`), or the legacy full-metadata CSV. Entry plans accept CSV or JSON with `entry_price` and `failure_price`/`stop_loss`; the original optional fields, validation, entry ranges and reference-date/price checks remain available. `--as-of` requires a timezone. Disabled rows are preserved in the input and skipped at runtime; leading-zero international symbols stay strings.
+
+Both chart modes share raw provider OHLCV plus `Adj Close`, since adjustment basis is applied at calculation time. The standard configured basis remains split/dividend adjusted; entry plans use their declared basis. There is no separate active cache for entry plans or individual daily/weekly reports.
+
+The original chart functions retain daily/weekly candles, six-month defaults, warm-up history, ordered categories, MA10/20/50/150/200, optional Bollinger bands, volume averages, Wilder RSI, extended-hours overlays, logarithmic/linear scales, current-close badges and unavailable-data status output. PDF layouts support 1, 9 or 12 charts per page with category dividers. Output modes retain PDF, PNG, HTML, numeric screening/valuation/status CSVs, matching visible chart-data CSVs, snapshots and manifests. `images_csv` skips PDF/HTML.
+
+Console filters/sorting and optional preview pages affect screening and previews; exports still include the full enabled input. `screening.filter_summary` and `screening.preview_figures` are also available to Python callers. Figures returned by the preview generator should be closed after display/save.
+
+The volume checker retains tidy historical prices, per-symbol latest-session selection, opening gaps, close-to-close and open-to-close changes, and volume divided by the full trailing 50-session average **including the latest bar**. It now uses the shared cache and **completed sessions**, so intraday partial bars are consistently excluded. CSV history/rankings are always saved; `market-analysis volume --html` also saves an HTML table. Research trend screens deliberately retain their separate prior-50-session volume convention.
+
+## Daily, weekly and research workflows
+
+All examples below run from `asset_analytics_system/` with the local environment activated (or prefix each command with `uv run --extra reports`):
+
+```bash
+market-analysis context --folder output/daily/2026-11-04 --session 2026-11-03 --cache-only
+market-analysis charts --folder output/daily/2026-11-04 --csv output/daily/2026-11-04/daily_watchlist.csv --as-of 2026-11-04T06:00:00Z --expected-date 2026-11-03 --cache-only
+market-analysis charts --folder output/weekly/2026-10-26 --csv output/weekly/2026-10-26/weekly_trade_plan.csv --chart-mode entry_plan --cache-only
+market-analysis recipe --list
+market-analysis recipe assemble_daily_summary_20261104
+market-analysis recipe alpha_2026_11_07.fresh_technicals
+market-analysis render --source output/reports/markdown/daily_market_report_2026-11-04.md --output output/pdf/daily_market_report_2026-11-04.pdf
+```
+
+The dated recipes retain their research-specific formulas, rankings, source citations and prose. Shared fetch, adjustment, screening, chart and CSV-formatting logic lives in reusable modules; importing a recipe performs no report I/O or network requests. Research candlestick renderers now call the same chart engine. Existing published historical PDFs retain their original bytes/layout; rebuilding a report uses the unified renderer.
+
+The old market-bottom research directory had no per-symbol OHLCV source CSVs before this migration. Its metrics, plans and published PDF remain intact. `reports.history.research_history` can recover matching histories from the central cache or retained older snapshots, with exact session/close checks and indicator warm-up requirements. It raises an explicit error when no suitable capture exists. See `migration/historical_reproduction.json` for the audit; historical reports are not silently reconstructed from different prices. Existing source-notebook names/hashes in historical provenance describe how those reports were originally created, and are not runtime dependencies.
+
+The shared cache keeps all original authoritative histories. Another 28 absent symbols were imported from checksum-validated historical report caches; existing authoritative symbols were not silently overwritten. Other differing raw captures remain available as distinct snapshots. A normal update uses the original overlap, retry, stale-data, split-repair and adjustment-change logic. `cache_only` never constructs a network provider. Current valuation snapshots remain distinct from historical chart dates, with the original trailing/forward P/E/P/S logic and stale/failure indicators.
+
+## Deduplication and safe writes
+
+```bash
+market-analysis assets consolidate
+market-analysis assets audit
+```
+
+Successful CLI report, volume, daily/weekly chart and recipe runs register new objects after writing. Deduplication is based on full SHA-256 bytes, never ticker or filename alone. Do not edit files in `data/objects` or `charts/objects` directly. Use `storage.atomic_csv`, `utils.atomic_json` and `CacheStore.save` for replacements; they atomically replace an alias, preserving every other historical artifact that points to the old object. Generated chart writers similarly replace aliases before saving.
+
+`migration/relocation.json` maps old locations to new locations and records the full pre-refactor rollback archive in `/private/tmp/investment-analysis-before-refactor-20261108.tar.gz`. That temporary archive contains the original notebooks and superseded renderers as well as original data. `migration/preservation_audit.json` verifies original assets and report links; `migration/assets.json` maps aliases to stored objects and hashes. Unrelated article/PDF extraction files in `tmp/pdfs/optics/` were left in place.
+
+## Maintain selected market histories
+
+`config/universe.toml` controls downloaded histories independently of the report watchlist. Default groups select US/HK equities and ETFs from official directories plus explicit FX, US sovereign-yield, sovereign-bond ETF and crypto lists. Start by inspecting the selection. None of these commands schedules recurring work.
+
+The current crypto list is a dated intersection of **CoinGecko's overall market-cap ranks 1–100** with verified Yahoo USD histories, excluding stablecoins, yield-bearing stablecoins, gold-backed tokens and cash-like tokenized funds. The overall rank boundary is applied first; lower-ranked coins never fill excluded positions. The November 8, 2026 snapshot yields 75 symbols. The config comment links to the ranked CSV and matching evidence. `market_analysis.crypto_selection` can reuse the frozen evidence without repeating Yahoo requests; it does not require exactly 100 resulting symbols. This explicit list remains fixed until refreshed.
+
+```bash
+cd /Users/calvin/Documents/investment-analysis/asset_analytics_system
+uv sync --extra reports --extra dev
+uv run market-analysis universe preview --refresh
+uv run market-analysis universe preview --groups hk_equities hk_etfs
+uv run market-analysis universe audit
+
+# These commands make Yahoo requests; invoke when ready to fetch prices.
+uv run market-analysis prices backfill --groups major_fx crypto --limit 10
+uv run market-analysis prices backfill
+uv run market-analysis prices update
+```
+
+Plain `universe preview` reads saved listing snapshots and makes no Yahoo requests. `--refresh` downloads only the exchange listing directories. An absent/expired directory requires refresh unless `discovery.allow_stale_sources=true`; stale age and refresh failures remain in exported provenance. Price commands refresh required expired directories before freezing their selection. Explicit-list-only groups require no directory download.
+
+The preview prints counts and saves the complete symbol list, configuration, unresolved classifications and source provenance under `output/research/market_coverage/`. Its cached count means data/metadata files exist, not that Yahoo identity, freshness or full coverage have been verified. `universe audit` reads cache checksums and the ingestion registry to report eligible backfills, pending uncached symbols, update work and retry cooldowns.
+
+### Change groups or add a market
+
+Set a group's `enabled=false` to stop maintaining it. Use `mode="list"` and `symbols` for a chosen watchlist, removing options that apply only to other asset types:
+
+```toml
+[groups.hk_equities]
+enabled = true
+market = "HK"
+asset_type = "equity"
+mode = "list"
+symbols = ["0700.HK", "9988.HK", "0005.HK"]
+
+[groups.japan_watchlist]
+enabled = true
+market = "JP"
+asset_type = "equity"
+mode = "list"
+symbols = ["7203.T", "6758.T", "9984.T"]
+```
+
+Group names are user-defined. Equity/ETF list markets currently support US, HK, SH, SZ, JP, KR and FR. FX uses market `FX`, crypto uses `CRYPTO`, and the supported sovereign-yield benchmarks use logical market `US` (their actual calendar comes from validated metadata). An entirely new market needs a code mapping/calendar/timezone; `all_listed` additionally needs a source adapter. Unsupported combinations fail before network work.
+
+US/HK `all_listed` uses Nasdaq Trader's two listing directories and HKEX's full securities XLSX. US security-name heuristics distinguish common/ordinary and voting shares, American depositary shares/receipts, preferred shares and explicitly named REITs. These source classifications are candidates, not an authoritative global security master. Valid US non-ETF symbols without a clear security-class name remain labeled unresolved but enter the equity validation queue, so listings such as TSM are not silently omitted; Yahoo must still confirm equity identity. Unresolved symbol mappings and HK categories remain outside the selected universe. HK ETF discovery uses the exchange's `Exchange Traded Funds` subcategory; separately classified leveraged/inverse ETPs are excluded. Warrants, rights, debt and test issues are excluded. Source identifiers, classifications, source-declared dates, capture times and hashes remain available for review. Current listings do not provide a survivorship-free historical universe.
+
+Selection is the union of enabled groups plus `selection.include_symbols`, minus `selection.exclude_symbols`. Exclusions always win. Duplicates download once and keep every group membership. Disabling sovereign-bond ETFs will not remove a bond ETF also selected through `us_etfs`; explicitly exclude the ticker to remove it globally. `--groups` overrides group toggles for one invocation; explicit additions/exclusions still apply.
+
+### Bounded downloads and resumption
+
+Library defaults are one worker, ten symbols per batch, fifty backfill attempts and five hundred actual Yahoo HTTP sends per invocation. The checked-in `universe.toml` uses sixteen workers and 200 backfill attempts, with configured HTTP spacing of 0.125 seconds plus up to 0.125 seconds of jitter and the same 500-send ceiling. These policies are not guaranteed Yahoo quotas. A price batch is not a single HTTP request. `--limit` can reduce the symbol cap. Updates have the HTTP cap and optional `--limit`; they never silently initialize uncached symbols.
+
+For the entire configured selection, use `uv run market-analysis prices backfill --until-done`. This advances automatically through bounded runs controlled by `download.max_backfill_symbols_per_run` (currently 200), each with its own HTTP budget and full asset checks. Per-symbol progress is persisted throughout each run. Increasing this cap reduces repeated local audit work without changing workers, HTTP pacing or the request ceiling. It freezes the listing snapshot and history cutoff for the pass, skips already checked histories, and attempts each remaining symbol once. An exhausted HTTP budget, Yahoo block, repeated failures or failed asset audit stops the entire pass; it does not automatically restart after those pauses. Rerun the same command to resume from the shared cache, respecting symbol and server cooldowns. `--limit` sets a total attempt limit for this pass when supplied. Progress and the process ID are saved atomically to `data/ingestion/full_backfill.json`; individual checkpoints remain under `output/research/market_coverage/`. A second full-universe runner is refused. Listing candidates still require Yahoo validation; unresolved classifications and excluded mappings remain reported.
+
+Backfill requests ten calendar years independently of chart-display/indicator warm-up settings. Histories that have already checked that range are skipped even if Yahoo supplied fewer years. Explicit-list groups have initial priority; other work rotates across markets, with older attempts first. Failed symbols receive a 24-hour retry cooldown. Repeated invocations reconcile the persistent registry and checksummed cache, then advance through remaining jobs. Disabled symbols retain their history.
+
+HK subscription-rights short names ending in `RTS` or `RIGHTS` are excluded even when the source uses a broad Equity category. Temporary ordinary-share counters remain candidates for Yahoo validation; their availability can differ from the permanent counter. Reviewed classification corrections live in `data/universe/classification_reviews.json`. Equity/ETF corrections require a matching current Yahoo identity no older than 30 days, preserve the original source classification and respect the corrected category's group toggle. Closed-end trust units can therefore remain equity securities without being relabeled as ETFs.
+
+Updates use completed sessions, the fourteen-day overlap and the existing adjustment-change checks. Periodic full refreshes are staggered across symbols. Metadata is cached. FX dates use a documented UTC Monday-Friday observation policy, completing at the next UTC midnight plus close delay; provider anomalies are reported. Crypto uses UTC seven-day bars. Sovereign yields retain raw provider levels with `provider_yield_level_unverified` units: no assumed percentage scaling or total-return interpretation. GOVT/IGOV are ETF prices, not individual government-bond prices. Missing macro volume/OHLC fields stay missing; no prices are fabricated.
+
+`YahooProvider` uses a guarded curl-cffi session. Every HTTP send, including redirects, authentication and library retries, is paced and counted. The tested yfinance version is pinned in `pyproject.toml`/`uv.lock`. Request timing and cooldown state are shared under `data/ingestion/`; a Yahoo-job lock coordinates ingestion, reports and valuations. This coordinates this project's callers, not other applications using the same connection. Report metadata providers share pacing/cooldown state; a price ingestion command shares one request budget across all its provider work.
+
+HTTP 429 stops new sends, saves progress and persists a cooldown of at least thirty minutes, respecting `Retry-After`. Repeated blocks increase the cooldown up to the configured policy ceiling (a longer server `Retry-After` is still honored). Authentication blocks also stop conservatively. Restarting cannot bypass cooldown. Timeouts use bounded backoff; repeated missing/invalid instruments stop the job after three consecutive failures. Identifiable pauses propagate even when yfinance internally catches an exception.
+
+Each run saves selection/configuration, package versions, symbol outcomes, remaining jobs, request events and elapsed time in `output/research/market_coverage/`; checkpoints and the registry live under `data/ingestion/` and `data/universe/registry/`. Request events omit URLs, cookies and authentication values. A deliberate symbol cap is a successful partial run. Failed/stale data, active cooldown or exhausted HTTP budget return nonzero with resumable progress. Cache writes have a write-ahead metadata record to recover interruption between data and metadata replacement. Existing object aliases and older captures are preserved; completed jobs run asset consolidation/auditing.
+
+Price ingestion uses lightweight chart identity metadata. `download.quarantine_invalid_rows=true` keeps strict price checks while isolating bad historical observations: the entire original provider response and rejected rows/reasons are retained under `data/market_cache/yahoo/quarantine/`, and only valid rows enter the active cache. No OHLC value is corrected, widened, interpolated or filled. Run status and cache metadata identify quarantined dates and historical gaps; a current latest bar does not imply complete historical coverage. Set this option false to reject the entire affected history instead. Ordinary report configs remain strict by default. For a Yahoo `EQUITY`/official ETF classification conflict, ingestion accepts ETF classification only when the official HKEX or Nasdaq Trader symbol/classification and Yahoo's explicit ETF fund name corroborate it, retaining the conflicting Yahoo source label and a visible note. HK listings must match official currency; US funds must quote in USD.
+
+For uncached ingestion identities, `YahooProvider` fetches the requested daily history once, reads identity from that same chart response, and reuses the untouched frame when `MarketReport` requests prices. This avoids an extra short-history request. Engine date cutoffs, adjustment checks and quarantine still apply. Cached identities and requests outside that captured range use the ordinary downloader. Reports and concurrency calibration do not enable this reuse.
+
+Matching official US/HK listings also supply hints for missing entries in yfinance's timezone cache. Yahoo's chart metadata must agree with the expected exchange timezone before the response can be used; a failed or conflicting response removes the unverified hint. This avoids a separate timezone-setup request without inferring the asset identity or bypassing any HTTP guard.
+
+An invalid captured response is discarded before retrying. Retries also avoid yfinance's historical-response cache; the provider can request a later exclusive end to obtain fresh HTTP data, while `MarketReport` still filters to the original requested/completed-session window before storing prices.
+
+Common limited-partnership units are equity candidates; composite/SPAC units, preferred units and warrant bundles remain separately filtered. Reviewed fund classifications live in `data/universe/classification_reviews.json`. An ETF upgrade is applied before group selection only when fresh native Yahoo identity still confirms ETF type and the same market. The original exchange-directory classification is preserved. This handles commodity trusts such as BAR without forcing an unverified identity or overriding disabled categories.
+
+HK equity/ETF closes use a market-specific check: [HKEX distinguishes traded day high/low from closing prices that may use nominal bid/ask quotes](https://www.hkex.com.hk/Services/Trading/Securities/Overview/Trading-Mechanism?sc_lang=en). A positive finite close outside the traded range is retained unchanged and flagged in run notes and `hk_close_range_review` metadata, with dates and the rule source. This is consistent with the exchange mechanism; it is not independent verification of each Yahoo bar. High/low ordering, opening-price bounds, finite positive prices and volume checks still apply. Other markets retain their existing OHLC bounds. No range or price is widened to force a match.
+
+### Optional concurrency calibration
+
+Calibration is deferred by default. Enable `[calibration].enabled=true` and explicitly invoke:
+
+```bash
+uv run market-analysis prices calibrate --workload backfill
+uv run market-analysis prices calibrate --workload update
+```
+
+It uses up to ten representative configured symbols, validates metadata, then compares workers 1, 2 and 3 at the **same HTTP pacing**, for two repetitions within the shared benchmark request budget. Initial metadata/authentication costs are accounted separately from stage timings. It records throughput, request latency, actual sends and errors. Incomplete/cached samples or access blocks stop escalation. Raw benchmark frames are not written to the price cache; only measurements/provenance are saved. It recommends the lowest worker count within ten percent of the best complete measured throughput. The result is provisional for that connection/workload and never rewrites the config. It does not seek Yahoo's blocking threshold or promise immunity to future rate limits.
+
+## Validate
+
+```bash
+cd asset_analytics_system
+PYTHONPATH=src python -m unittest discover -s tests -v
+python -m compileall -q src tests
+market-analysis assets audit
+```
+
+The original 62 tests are retained with package imports and regular-Python input checks. Additional integration checks cover deduplication without snapshot loss, atomic cache writes, volume rankings, shared-cache entry plans, numeric screening, chart/benchmark workflows, portable paths and recipe imports. The refactor was also checked with real cached daily/weekly exports, an 11-symbol volume run, a 10-symbol report-chart run, a dated daily-report assembly, all active cache checksums and numeric parity against saved screening results. These checks use captured data; they do not refresh live market prices.
+
+## Weekday reports and weekend screens
+
+`config/research_profiles.toml` defines the watchlist, full-universe registry and worker counts.
+The weekday profile uses the enabled report watchlist and creates daily and weekly charts with
+Bollinger Bands. Its default is to read the existing price cache. Add `--download` for a targeted
+price update. Weekday reports read existing valuation snapshots. The weekend profile uses
+the selected entries in the saved universe registry.
+
+To refresh completed daily prices, market caps and valuation ratios together for all stocks
+in that registry, run:
+
+```bash
+uv run market-analysis stocks update
+uv run market-analysis screen run --name rising_sma_green_candles
+```
+
+`stocks update` reuses current prices and valuation snapshots, refreshes older valuation
+snapshots that lack market-cap fields, and saves market cap even when forward P/S is unavailable.
+It refreshes the USD conversion pairs for HKD and CNY, writes `coverage.csv` and `run.json`
+under `output/research/market_coverage`, and stops on the shared Yahoo cooldown. Rerun the
+same command after cooldown to reuse completed writes. The saved selection determines which
+stocks are covered. Update the listing selection through the usual universe workflow.
+
+The screen compares both SMAs with the previous completed session, requires the latest close
+above both averages, and counts daily candles whose close is strictly above their own open.
+The cap threshold uses `fundamental.market_cap_usd`, which joins current cached valuation
+and FX data to the price metrics. Missing or stale market caps are unknown by default.
+Current market caps are unavailable for historical screens and backtests.
+
+```bash
+uv run market-analysis research weekday
+uv run market-analysis research weekend --screen early_uptrend
+uv run market-analysis research weekend --download --screen early_uptrend
+```
+
+Weekend downloads use the existing rate limiter, incremental updates and company classifications.
+The request allowance renews at each configured download batch, while Yahoo pacing and the
+cooldown remain shared. A pause ends the download pass. Restarting the workflow reuses committed
+prices and reports instruments still waiting for cooldown. Newly selected instruments or
+those with insufficient cached history are routed through the existing price backfill logic
+during a weekend download. A weekend run without `--download` prepares metrics from cached
+data only.
+
+```bash
+uv run market-analysis metrics list
+uv run market-analysis metrics build --profile weekend
+uv run market-analysis metrics refresh --metric daily.sma_30
+uv run market-analysis metrics status
+uv run market-analysis metrics audit
+uv run market-analysis screen validate --name early_uptrend
+uv run market-analysis screen run --name early_uptrend
+uv run market-analysis screen explain --name early_uptrend --symbol AAPL
+```
+
+Build and refresh both reuse valid data. Every profile maintains adjusted SMA 10, 20, 50, 150
+and 200, Wilder RSI 14 and Bollinger Bands with a 20-bar population standard deviation and a
+multiplier of 2. The daily and weekly tables publish together under `data/feature_cache`.
+The current snapshot may be audited with `metrics audit`. Historical `--as-of` snapshots have
+their own scope and cut off bars by the exchange calendar. They use the available source
+revision recorded in the snapshot.
+
+Daily indicators use exchange sessions. Weekly indicators use complete weeks with every
+scheduled session present. A gap restarts the indicator history after that gap, so a
+moving average with an incomplete window remains unavailable. Weekly values carry the
+week label and the actual final session date. The weekday chart cache uses the same rules.
+
+Use `config/screens/early_uptrend.toml` as a template. A comparison uses `metric`, `op` and
+either `value` or `other_metric`. Inclusive ranges use `metric` and `between = [low, high]`.
+Combine expressions with `all`, `any` and `not`. Use `subtract` and `divide` for arithmetic
+between compatible metrics. Returns, up-day shares and SMA changes use fractions, so
+0.65 means 65%. RSI uses 0–100. `sma_cross_10_above_20` counts bars since the last observed
+crossover and returns infinity when no event occurred in the observed history. `atr_14`
+uses the arithmetic mean of 14 true ranges. `rank.by` can group by market, category or
+asset type. `limit` applies per group when a grouped ranking is selected.
+
+Screens require fresh data by default. An unavailable value stays unknown through a
+negation. Use `--allow-stale` for research that explicitly accepts dated values.
+Unknown metric names fail validation. Supported metric parameters are calculated on demand.
+Specify persistent screens in the profile's `active_screens` list. Other experimental
+metrics are reused for unchanged price sources and refreshed on request.
+
+Screen exports include all decisions, matches, explanations, the metric snapshot manifest
+and a compatible chart watchlist under `output/research/screens`. To chart shortlisted
+results, pass that run's `watchlist.json` to `market-analysis report --config
+config/weekday_report.toml --watchlist PATH`. For combined PDF and PNG output, set
+`--output-mode report --png`. Chart workers keep output order stable and share a figure
+between output formats. The default is two chart workers and two metric workers, independently
+configurable in the profiles.
+
+## Event studies and portfolio backtests
+
+Use cached prices with saved TOML rules. Every run reports the dates
+supporting its results and saves a separate annotated PNG per retained event
+or trade. See [backtesting commands and configuration](docs/backtesting.md).
+
+```bash
+uv run market-analysis study run --name btc_rsi_below_18
+uv run market-analysis backtest run --name early_uptrend_ma_pullback
+```

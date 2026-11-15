@@ -1,0 +1,19 @@
+name = "btc_rsi_thresholds"
+mode = "study"
+preset = "btc_rsi_below_18"
+
+[parameters]
+"event.cross_below.value" = [18, 20]
+event_label = ["Daily RSI14 threshold crossing"]
+
+[periods.development]
+start = "2016-01-01"
+end = "2021-12-31"
+
+[periods.validation]
+start = "2022-01-01"
+end = "2024-12-31"
+
+[periods.final]
+start = "2025-01-01"
+end = "2026-11-14"

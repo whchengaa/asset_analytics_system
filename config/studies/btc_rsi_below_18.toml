@@ -1,0 +1,15 @@
+name = "btc_rsi_below_18"
+symbols = ["BTC-USD"]
+start = "2016-01-01"
+end = "2026-11-14"
+horizons = [5, 10, 20, 30, 60]
+horizon_unit = "calendar_days"
+endpoint_policy = "exact"
+event_label = "Daily RSI14 crosses below 18"
+reference = "signal_close"
+chart_before = 25
+chart_after = 5
+
+[event.cross_below]
+metric = "daily.rsi_14"
+value = 18

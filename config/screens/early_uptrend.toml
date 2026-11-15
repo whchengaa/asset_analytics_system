@@ -1,0 +1,16 @@
+name = "early_uptrend"
+asset_types = ["stock"]
+
+[filter]
+all = [
+  { metric = "daily.close", op = ">", other_metric = "daily.sma_10" },
+  { metric = "daily.sma_10", op = ">", other_metric = "daily.sma_20" },
+  { metric = "daily.sma_10_change_5", op = ">", value = 0 },
+  { metric = "daily.sma_20_change_5", op = ">", value = 0 },
+  { metric = "daily.sma_cross_10_above_20", op = "<=", value = 10 },
+  { metric = { divide = [{ subtract = ["daily.close", "daily.sma_20"] }, "daily.atr_14"] }, op = "<=", value = 2 },
+]
+
+[rank]
+metric = "daily.up_days_20"
+descending = true

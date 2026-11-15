@@ -1,0 +1,122 @@
+# Relative to THIS configuration file, not the terminal working directory.
+archive_root = "../.."
+
+[download]
+workers = 4
+attempts = 3
+timeout = 30
+max_bytes = 52428800
+
+[sources.macro_investment]
+kind = "twitter"
+directory = "macro_investment_tweets"
+prefix = "macro_investment"
+url = "https://x.com/i/lists/2068009227910807787"
+timezone = "Asia/Hong_Kong"
+
+[sources.tech_investment]
+kind = "twitter"
+directory = "tech_investment_tweets"
+prefix = "tech_investment"
+url = "https://x.com/i/lists/1942766115802993064"
+timezone = "UTC"
+
+[sources.tech_investment_2]
+kind = "twitter"
+directory = "tech_investment_2_tweets"
+prefix = "tech_investment_2"
+url = "https://x.com/i/lists/2057764361922343046"
+timezone = "UTC"
+
+[sources.startup]
+kind = "twitter"
+directory = "startup_tweets"
+prefix = "startup"
+url = "https://x.com/i/lists/2115730465319743508"
+timezone = "UTC"
+
+[sources.reddit_valueinvesting]
+kind = "reddit"
+directory = "reddit"
+prefix = "valueinvesting"
+url = "https://www.reddit.com/r/ValueInvesting/new/"
+subreddit = "ValueInvesting"
+timezone = "UTC"
+
+[sources.reddit_wallstreetbets]
+kind = "reddit"
+directory = "reddit"
+prefix = "wallstreetbets"
+image_dir = "images/wallstreetbets"
+url = "https://www.reddit.com/r/wallstreetbets/new/"
+subreddit = "wallstreetbets"
+timezone = "UTC"
+
+[sources.reddit_securityanalysis]
+kind = "reddit"
+directory = "reddit"
+prefix = "securityanalysis"
+image_dir = "images/securityanalysis"
+url = "https://www.reddit.com/r/SecurityAnalysis/new/"
+subreddit = "SecurityAnalysis"
+timezone = "UTC"
+
+[sources.reddit_stocks]
+kind = "reddit"
+directory = "reddit"
+prefix = "stocks"
+image_dir = "images/stocks"
+url = "https://www.reddit.com/r/stocks/new/"
+subreddit = "stocks"
+timezone = "UTC"
+
+# These archives are registered for discovery and shared media/OCR tools.
+# Article capture/summary/PDF generation is still the documented browser workflow.
+[sources.feedly]
+kind = "feedly"
+directory = "feedly"
+prefix = "feedly_read_later_article_summaries"
+timezone = "UTC"
+cutoff_policy = "latest_export_end"
+
+[sources.lok_patreon]
+kind = "patreon"
+directory = "lok_patreon"
+prefix = "lok"
+export_glob = "*.md"
+timezone = "UTC"
+cutoff_policy = "manual_review_latest_export"
+language = "zh"
+ocr_languages = ["zh-Hant", "en-US"]
+
+[sources.gaetano]
+kind = "substack"
+directory = "Gaetano_substack"
+prefix = "gaetano"
+export_glob = "*.md"
+cutoff_policy = "manual_review_latest_export"
+timezone = "Asia/Hong_Kong"
+pdf_directory = "pending to kindle"
+
+[sources.citrini]
+kind = "substack"
+directory = "Citrini_substack"
+prefix = "citrini"
+export_glob = "*.md"
+cutoff_policy = "manual_review_latest_export"
+pdf_directory = "pending to kindle"
+
+[sources.semianalysis]
+kind = "substack"
+directory = "SemiAnalysis_substack"
+prefix = "semianalysis"
+export_glob = "*.md"
+cutoff_policy = "manual_review_latest_export"
+
+[sources.general_substack]
+kind = "substack"
+directory = "general_substack"
+prefix = "substack_following"
+export_glob = "substack_following_*.md"
+timezone = "Asia/Hong_Kong"
+cutoff_policy = "manual_review_latest_export"

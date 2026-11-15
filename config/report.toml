@@ -1,0 +1,18 @@
+# Settings formerly edited in market_chart_report.ipynb.
+# Relative output/cache paths are always resolved beneath asset_analytics_system/.
+[report]
+timeframe = "daily"
+export_timeframes = ["daily"]
+display_months = 6
+ma_windows = [200, 150, 50, 20, 10]
+show_bollinger = false
+volume_ma_window = 50
+price_basis = "adjusted"
+data_mode = "update"
+cache_format = "parquet"
+output_mode = "images_csv"
+export_pdf = true
+pdf_charts_per_page = 9
+export_png = false
+export_html = false
+snapshot_data = false
