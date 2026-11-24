@@ -1,0 +1,19 @@
+name = "spy_oversold_below_three_smas"
+symbols = ["SPY"]
+start = "2016-11-09"
+end = "2026-11-20"
+horizons = [2, 5, 10]
+horizon_unit = "sessions"
+price_basis = "adjusted"
+event_label = "RSI14 < 25 and close below SMA 50, 150, and 200"
+reference = "signal_close"
+chart_before = 25
+chart_after = 3
+
+[event]
+all = [
+  { metric = "daily.rsi_14", op = "<", value = 25 },
+  { metric = "daily.close", op = "<", other_metric = "daily.sma_50" },
+  { metric = "daily.close", op = "<", other_metric = "daily.sma_150" },
+  { metric = "daily.close", op = "<", other_metric = "daily.sma_200" },
+]

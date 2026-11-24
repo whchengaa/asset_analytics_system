@@ -10,17 +10,47 @@ import tempfile
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree as ET
 
+from .asia_listings import parse_japan, parse_korea_etfs, parse_korea_stocks, parse_taiwan
 from .utils import atomic_json
+
+def _sse_directory(stock_type):
+    return "https://query.sse.com.cn/sseQuery/commonQuery.do?" + urlencode({
+        "sqlId": "COMMON_SSE_CP_GPJCTPZ_GPLB_GP_L", "STOCK_TYPE": stock_type,
+        "REG_PROVINCE": "", "CSRC_CODE": "", "STOCK_CODE": "", "COMPANY_STATUS": "",
+        "isPagination": "true", "pageHelp.pageSize": 5000, "pageHelp.pageNo": 1,
+        "pageHelp.beginPage": 1, "pageHelp.endPage": 1, "pageHelp.cacheSize": 1,
+    })
+
+
+def _szse_directory(tab):
+    return f"https://www.szse.cn/api/report/ShowReport?SHOWTYPE=xlsx&CATALOGID=1110&TABKEY=tab{tab}"
+
 
 URLS = {
     "nasdaq": "https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt",
     "other": "https://www.nasdaqtrader.com/dynamic/SymDir/otherlisted.txt",
     "hkex": "https://www.hkex.com.hk/eng/services/trading/securities/securitieslists/ListOfSecurities.xlsx",
+    "sse_main_a": _sse_directory(1), "sse_main_b": _sse_directory(2), "sse_star": _sse_directory(8),
+    "szse_a": _szse_directory(1), "szse_b": _szse_directory(2), "szse_cdr": _szse_directory(3),
+    "twse": "https://isin.twse.com.tw/isin/e_C_public.jsp?strMode=2",
+    "tpex": "https://isin.twse.com.tw/isin/e_C_public.jsp?strMode=4",
+    "krx_kind": "https://kind.krx.co.kr/corpgeneral/corpList.do?method=download",
+    "naver_kr_etfs": "https://finance.naver.com/api/sise/etfItemList.nhn",
+    "jpx": "https://www.jpx.co.jp/english/markets/statistics-equities/misc/tvdivq0000001vg2-att/data_e.xlsx",
 }
-SOURCES = {"US": ("nasdaq", "other"), "HK": ("hkex",)}
+SOURCES = {
+    "US": ("nasdaq", "other"), "HK": ("hkex",),
+    "SH": ("sse_main_a", "sse_main_b", "sse_star"), "SZ": ("szse_a", "szse_b", "szse_cdr"),
+    "TW": ("twse", "tpex"), "KR": ("krx_kind", "naver_kr_etfs"), "JP": ("jpx",),
+}
+SOURCE_SUFFIXES = {
+    "hkex": ".xlsx", "jpx": ".xlsx", "twse": ".html", "tpex": ".html",
+    "krx_kind": ".html", "naver_kr_etfs": ".json",
+}
 
 
 def classify_us(name, etf):
@@ -59,6 +89,7 @@ def parse_us(content, source):
             continue
         symbol = original.replace(".", "-")
         kind = classify_us(row["Security Name"], row["ETF"])
+        directory_kind = kind
         unresolved_reason = "classification" if kind == "unresolved" else None
         if not re.fullmatch(r"[A-Z0-9][A-Z0-9\-]*", symbol):
             kind = "unresolved"
@@ -73,6 +104,7 @@ def parse_us(content, source):
                 source=source,
                 exchange=row.get("Exchange", "NASDAQ"),
                 unresolved_reason=unresolved_reason,
+                directory_kind=directory_kind,
             )
         )
     return result
@@ -181,8 +213,90 @@ def parse_hk(content):
     return result
 
 
+def _mainland_row(code, name, source, board, share_class, currency, listed_at):
+    if not re.fullmatch(r"[0-9]{6}", code) or not name or not listed_at:
+        raise ValueError(f"Invalid {source} listing: {code!r}, {name!r}, {listed_at!r}")
+    market, suffix, exchange = ("SH", ".SS", "SSE") if source.startswith("sse_") else ("SZ", ".SZ", "SZSE")
+    return dict(symbol=code + suffix, source_symbol=code, name=name, market=market, kind="equity",
+                source=source, exchange=exchange, source_category=board, share_class=share_class,
+                currency=currency, listed_at=listed_at)
+
+
+def parse_sse(content, source):
+    stock_type, board = {"sse_main_a": ("1", "Main Board"), "sse_main_b": ("2", "Main Board"),
+                         "sse_star": ("8", "STAR")}[source]
+    response = json.loads(content)
+    listings = response.get("result")
+    page = response.get("pageHelp") or {}
+    if (not isinstance(listings, list) or page.get("total") != len(listings)
+            or page.get("pageCount") != 1 or page.get("pageNo") != 1):
+        raise ValueError(f"Incomplete {source} listing directory")
+    result = []
+    for row in listings:
+        if row["STOCK_TYPE"] != stock_type:
+            raise ValueError(f"Unexpected stock type in {source}")
+        if row["DELIST_DATE"] not in {"-", "", None}:
+            continue
+        b_share = source == "sse_main_b"
+        code = row["B_STOCK_CODE" if b_share else "A_STOCK_CODE"]
+        share_class = "B" if b_share else "CDR" if source == "sse_star" and code.startswith("689") else "A"
+        result.append(_mainland_row(code, row["SEC_NAME_CN"], source, board, share_class,
+                                    "USD" if b_share else "CNY", row["LIST_DATE"]))
+    return result
+
+
+def parse_szse(content, source):
+    share_class, code_key, name_key, date_key = {
+        "szse_a": ("A", "A股代码", "A股简称", "A股上市日期"),
+        "szse_b": ("B", "B股代码", "B股简称", "B股上市日期"),
+        "szse_cdr": ("CDR", "CDR代码", "CDR简称", "上市日期"),
+    }[source]
+    rows = iter(xlsx_rows(content))
+    header = {re.sub(r"\s+", "", value): key for key, value in next(rows, {}).items()}
+    if not {"板块", code_key, name_key, date_key} <= header.keys():
+        raise ValueError(f"Changed {source} listing schema")
+    result = []
+    for row in rows:
+        code, name, listed_at, board = (row.get(header[key], "").strip()
+                                        for key in (code_key, name_key, date_key, "板块"))
+        if not any((code, name, listed_at, board)):
+            continue
+        result.append(_mainland_row(code, name, source, board, share_class,
+                                    "HKD" if share_class == "B" else "CNY", listed_at))
+    return result
+
+
+def _parse_source(content, name):
+    if name == "hkex":
+        return parse_hk(content)
+    if name.startswith("sse_"):
+        rows = parse_sse(content, name)
+    elif name.startswith("szse_"):
+        rows = parse_szse(content, name)
+    elif name in {"twse", "tpex"}:
+        rows = parse_taiwan(content, name)
+    elif name == "krx_kind":
+        rows = parse_korea_stocks(content)
+    elif name == "naver_kr_etfs":
+        rows = parse_korea_etfs(content)
+    elif name == "jpx":
+        rows = parse_japan(xlsx_rows(content))
+    else:
+        return parse_us(content, name)
+    if len({row["symbol"] for row in rows}) != len(rows):
+        raise ValueError(f"Duplicate stock codes in {name} listing directory")
+    return rows
+
+
 def fetch_source(url):
-    with urlopen(Request(url, headers={"User-Agent": "market-analysis/1.0"}), timeout=30) as response:
+    headers = {"User-Agent": "market-analysis/1.0"}
+    referer = {"query.sse.com.cn": "https://www.sse.com.cn/", "www.szse.cn": "https://www.szse.cn/"}
+    host = urlsplit(url).hostname
+    if host in referer:
+        headers.update({"Referer": referer[host], "User-Agent": "Mozilla/5.0"})
+    elif host in {"isin.twse.com.tw", "kind.krx.co.kr", "finance.naver.com", "www.jpx.co.jp"}:
+        headers["User-Agent"] = "Mozilla/5.0"
+    with urlopen(Request(url, headers=headers), timeout=60 if host == "isin.twse.com.tw" else 30) as response:
         return response.read()
 
 
@@ -211,12 +325,14 @@ def load_listings(market, root, policy, *, refresh=False, fetch=fetch_source, no
         if refresh:
             try:
                 content = fetch(URLS[name])
-                parsed = parse_hk(content) if name == "hkex" else parse_us(content, name)
-                if not parsed:
+                parsed = _parse_source(content, name)
+                if not parsed and name != "szse_cdr":
                     raise ValueError(f"Empty directory: {name}")
                 digest = hashlib.sha256(content).hexdigest()
                 folder.mkdir(parents=True, exist_ok=True)
-                asset = folder / (digest + (".xlsx" if name == "hkex" else ".txt"))
+                suffix = SOURCE_SUFFIXES.get(name, ".xlsx" if name.startswith("szse_")
+                                             else ".json" if name.startswith("sse_") else ".txt")
+                asset = folder / (digest + suffix)
                 if not asset.exists():
                     atomic_bytes(asset, content)
                 meta = dict(
@@ -232,13 +348,17 @@ def load_listings(market, root, policy, *, refresh=False, fetch=fetch_source, no
                         v for row in xlsx_rows(content) for v in row.values() if "Updated as at" in v
                     ]
                     meta["source_declared_time"] = declarations[0] if declarations else None
-                else:
+                elif name in SOURCES["US"]:
                     declarations = [
                         line
                         for line in content.decode("utf-8-sig").splitlines()
                         if line.startswith("File Creation Time")
                     ]
                     meta["source_declared_time"] = declarations[0].split("|")[0] if declarations else None
+                elif name == "jpx":
+                    meta["source_declared_time"] = parsed[0]["effective_date"]
+                else:
+                    meta["source_declared_time"] = None
                 atomic_json(folder / (now.strftime("%Y%m%dT%H%M%S%f") + ".json"), meta)
                 atomic_json(latest, meta)
                 fresh = True
@@ -251,6 +371,6 @@ def load_listings(market, root, policy, *, refresh=False, fetch=fetch_source, no
         content = (folder / meta["file"]).read_bytes()
         if hashlib.sha256(content).hexdigest() != meta["sha256"]:
             raise ValueError(f"Listing checksum mismatch: {name}")
-        rows.extend(parse_hk(content) if name == "hkex" else parse_us(content, name))
+        rows.extend(_parse_source(content, name))
         provenance.append({**meta, "stale": not fresh})
     return rows, provenance

@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 
 from .metrics import metric_definition
+from .levels import LevelSettings
 
 OPERATORS = {">": gt, ">=": ge, "<": lt, "<=": le, "==": eq, "!=": ne}
 
@@ -85,7 +86,7 @@ def validate_rule(rule, references, depth=0):
 @dataclass(frozen=True)
 class Screen:
     name: str
-    rule: dict
+    rule: dict | None
     metrics: tuple[str, ...]
     markets: tuple[str, ...]
     asset_types: tuple[str, ...]
@@ -94,12 +95,13 @@ class Screen:
     rank_by: str | None
     limit: int | None
     raw: dict
+    levels: LevelSettings | None = None
 
 
 def load_screen(path):
     with Path(path).open("rb") as stream:
         raw = tomllib.load(stream)
-    if set(raw) - {"name", "filter", "markets", "asset_types", "rank", "limit"}:
+    if set(raw) - {"name", "filter", "markets", "asset_types", "rank", "limit", "levels"}:
         raise ValueError("Unknown screen settings")
     name = raw.get("name", Path(path).stem)
     if not isinstance(name, str) or not name.strip():
@@ -124,12 +126,18 @@ def load_screen(path):
         raise ValueError("limit must be a positive integer")
     metrics = set()
     rule = raw.get("filter")
-    validate_rule(rule, metrics)
+    levels = None
+    if "levels" in raw:
+        if "filter" in raw or "rank" in raw:
+            raise ValueError("A [levels] screen uses directional proximity for filtering and ranking")
+        levels = LevelSettings.from_config(raw["levels"])
+    else:
+        validate_rule(rule, metrics)
     if rank:
         metric_definition(rank["metric"])
         metrics.add(rank["metric"])
     return Screen(name, rule, tuple(sorted(metrics)), *selections, rank.get("metric"),
-                  descending, group, limit, raw)
+                  descending, group, limit, raw, levels)
 
 
 def _values(operand, frame, allow_stale):

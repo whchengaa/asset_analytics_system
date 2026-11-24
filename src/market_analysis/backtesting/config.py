@@ -98,7 +98,7 @@ def load_settings(mode, name, overrides=None):
               "close_delay_minutes", "chart_before", "chart_after", "chart_indicators", "category",
               "cache_format"}
     event = {"event", "event_label", "horizons", "horizon_unit", "endpoint_policy", "cooldown",
-             "reference", "outcome", "yield_multiplier", "outcome_end"}
+             "reference", "endpoint", "outcome", "yield_multiplier", "outcome_end"}
     portfolio = {"entry", "exit", "base_currency", "capital", "allocation", "allocation_mode",
                  "max_positions", "commission_bps", "slippage_bps", "fx", "fx_max_age_days",
                  "instrument_models", "benchmark", "signal_sources"}
@@ -143,6 +143,8 @@ def load_settings(mode, name, overrides=None):
         screen_path = (CONFIG_DIR / "screens" / f"{screen_path}.toml"
                        if re.fullmatch(r"[\w-]+", screen_path) else PROJECT_DIR / screen_path)
         screen = load_screen(project_output(screen_path))
+        if screen.levels is not None:
+            raise ValueError("Use 'screen run --as-of' for [levels] screens; backtests require numeric screens")
         raw["screen_definition"] = screen.raw
         refs.update(screen.metrics)
     for key in (("event",) if mode == "study" else ("entry", "exit")):
@@ -155,7 +157,8 @@ def load_settings(mode, name, overrides=None):
         for key, default, values in (
             ("horizon_unit", "sessions", {"sessions", "calendar_days", "bars"}),
             ("endpoint_policy", "exact", {"exact", "next_session", "previous_session"}),
-            ("reference", "signal_close", {"signal_close", "next_eligible_open"}),
+            ("reference", "signal_close", {"signal_close", "next_eligible_open", "next_session_open"}),
+            ("endpoint", "close", {"open", "close"}),
             ("outcome", "auto", {"auto", "return", "change", "basis_points"}),
         ):
             raw[key] = raw.get(key, default)

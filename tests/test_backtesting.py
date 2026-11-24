@@ -9,6 +9,7 @@ import pandas as pd
 from market_analysis.backtesting.events import outcomes, run_study
 from market_analysis.backtesting.history import History, evaluate, metric_frame
 from market_analysis.backtesting.portfolio import Portfolio
+from market_analysis.charts import plot_research_period, plotting
 from market_analysis.instruments import Instrument
 from market_analysis.metrics import MetricSeries, metric_definition
 from market_analysis.prices import price_frame
@@ -39,6 +40,87 @@ def study_settings(h, **kwargs):
 
 
 class EventStudyTests(TestCase):
+    def test_next_session_open_uses_confirmation_boundary(self):
+        dates = pd.date_range("2024-01-01", periods=5)
+        h = history(dates, [11., 9., 10., 12., 15.])
+        h.schedule["available"] = h.schedule["opening"] + pd.Timedelta(days=1)
+        dataset = SimpleNamespace(symbols=["TEST"], frames={"TEST": h})
+        settings = study_settings(h, reference="next_session_open", endpoint="open", horizons=[1])
+        tables, charts = run_study(dataset, settings)
+        result, = tables["outcomes"]
+        self.assertEqual(result["reference_at"], dates[2])
+        self.assertEqual(result["endpoint_at"], dates[3])
+        self.assertAlmostEqual(result["value"], .2)
+        self.assertEqual(charts[0]["markers"][1]["date"], dates[2])
+
+    def test_next_open_to_open_excludes_the_exit_sessions_intraday_range(self):
+        dates = pd.date_range("2024-01-01", periods=5)
+        h = history(dates, [11., 9., 10., 12., 15.])
+        h.bars.loc[dates[2], "Low"] = 8.
+        h.bars.loc[dates[3], ["Low", "High", "Close"]] = [1., 20., 18.]
+        settings = study_settings(h, reference="next_eligible_open", endpoint="open", horizons=[1])
+        dataset = SimpleNamespace(symbols=["TEST"], frames={"TEST": h})
+        tables, charts = run_study(dataset, settings)
+        outcome, = tables["outcomes"]
+        self.assertEqual(outcome["reference_at"], dates[2])
+        self.assertEqual(outcome["endpoint_at"], dates[3])
+        self.assertEqual(outcome["endpoint_field"], "Open")
+        self.assertAlmostEqual(outcome["value"], .20)
+        self.assertAlmostEqual(outcome["favorable"], .20)
+        self.assertAlmostEqual(outcome["adverse"], -.20)
+        self.assertEqual(charts[0]["markers"][-1]["y"], 12.)
+
+    def test_annotated_chart_warms_up_bands_before_selecting_dates(self):
+        dates = pd.date_range("2024-01-01", periods=25)
+        h = history(dates, np.arange(1., 26.), gaps=[dates[22]])
+        display = dates[-4:]
+        request = {"symbol": "TEST", "id": "test", "label": "Event", "timezone": "UTC", "basis": "adjusted",
+                   "unit": "USD", "display_start": "2024-01-22", "display_end": "2024-01-25",
+                   "measurement_label": "2024-01-22", "overlays": [], "panels": [], "thresholds": [],
+                   "markers": [{"date": "2024-01-22", "kind": "signal", "y": 22., "text": "Signal"}]}
+        figure = plot_research_period(h.bars, request, dates=display)
+        try:
+            lines = {artist.get_label(): artist for artist in figure.axes[0].lines}
+            closes = np.arange(3., 23.)
+            midpoint = closes.mean()
+            spread = 2 * closes.std()
+            for name, expected in (("middle", midpoint), ("upper", midpoint + spread), ("lower", midpoint - spread)):
+                plotted = lines[f"BOLL {name}"].get_ydata()
+                self.assertEqual(len(plotted), len(display))
+                self.assertAlmostEqual(plotted[0], expected)
+                self.assertTrue(np.isnan(plotted[1]))
+        finally:
+            plotting().close(figure)
+
+    def test_direct_callouts_stay_outside_candles_and_keep_sma_overlays(self):
+        from matplotlib.text import Text
+
+        dates = pd.date_range("2024-01-01", periods=6)
+        bars = history(dates, [100., 105., 94., 98., 91., 99.]).bars
+        bars["daily.sma_10"] = 100.
+        bars["daily.rsi_14"] = [45., 39., 26., 28., 25., 32.]
+        marks = [
+            {"date": dates[2], "kind": "signal", "y": 94., "text": "Signal close $94.00"},
+            {"date": dates[3], "kind": "buy", "y": 98., "text": "Entry open $98.00"},
+            {"date": dates[2], "kind": "indicator", "y": 26., "text": "RSI14 26.00", "metric": "daily.rsi_14"},
+        ]
+        request = {"symbol": "TEST", "id": "test", "label": "Event", "timezone": "UTC", "basis": "adjusted",
+                   "unit": "USD", "display_start": "2024-01-01", "display_end": "2024-01-06",
+                   "measurement_label": "2024-01-03", "overlays": ["daily.sma_10"], "panels": ["daily.rsi_14"],
+                   "thresholds": [], "markers": marks, "marker_style": "direct", "show_bollinger": False}
+        figure = plot_research_period(bars, request)
+        try:
+            figure.canvas.draw()
+            renderer = figure.canvas.get_renderer()
+            price = figure.axes[0]
+            self.assertEqual([line.get_label() for line in price.lines], ["MA10"])
+            labels = [obj for obj in figure.findobj(Text) if obj.get_gid() == "direct_callout"]
+            self.assertCountEqual([label.get_text() for label in labels], [mark["text"] for mark in marks])
+            for label in labels:
+                self.assertFalse(label.get_window_extent(renderer).overlaps(price.get_window_extent(renderer)))
+        finally:
+            plotting().close(figure)
+
     def test_crossing_and_horizons_preserve_gaps_and_incomplete_tail(self):
         dates = pd.date_range("2024-01-01", periods=7)
         h = history(dates, [10., 9., 8., 11., 7., 6., 12.], gaps=[dates[3]])

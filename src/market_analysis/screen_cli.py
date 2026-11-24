@@ -1,5 +1,6 @@
 """Offline metric and screening commands and the weekday/weekend profiles."""
 from collections import Counter
+from dataclasses import asdict
 import json
 from pathlib import Path
 import re
@@ -7,11 +8,11 @@ import tomllib
 
 import pandas as pd
 
-from .cache import CacheStore
 from .calendars import utc_timestamp
 from .constants import MARKETS
 from .feature_cache import FeatureCache, Target
 from .ingestion import cached_instrument
+from .level_screen import load_level_watchlist, run_level_screen
 from .market_caps import market_cap_frame
 from .metrics import BASE_METRICS, MARKET_CAP_USD, METRIC_VERSION, metric_definition
 from .paths import CONFIG_DIR, PROJECT_DIR, project_output
@@ -26,21 +27,28 @@ SCREEN_DIR = CONFIG_DIR / "screens"
 def add_commands(commands):
     for name, actions in (
         ("metrics", ("list", "build", "refresh", "status", "audit")),
-        ("screen", ("validate", "run", "explain")),
+        ("screen", ("validate", "run", "explain", "chart")),
     ):
         parser = commands.add_parser(name)
         parser.add_argument("action", choices=actions)
-        parser.add_argument("--profile", choices=("weekday", "weekend"), default="weekend")
+        parser.add_argument("--profile", default="weekend" if name == "metrics" else None,
+                            help="Profile name from --profiles (default: weekday for levels, otherwise weekend)")
         parser.add_argument("--profiles", type=Path, default=CONFIG_DIR / "research_profiles.toml")
         parser.add_argument("--as-of", help="Timezone-aware session cutoff")
         if name == "metrics":
             parser.add_argument("--metric", action="append", default=[])
         else:
-            parser.add_argument("--name", required=True, help="Name under config/screens, or a TOML path")
+            parser.add_argument("--name", help="Name under config/screens, or a TOML path")
             parser.add_argument("--symbol")
             parser.add_argument("--allow-stale", action="store_true")
+            selection = parser.add_mutually_exclusive_group()
+            selection.add_argument("--symbols", nargs="+", help="Tickers to screen with a [levels] screen")
+            selection.add_argument("--watchlist", type=Path, help="JSON or CSV ticker list for a [levels] screen")
+            parser.add_argument("--charts", type=int, default=0, help="Chart the first N [levels] matches")
+            parser.add_argument("--run-dir", type=Path, help="Saved [levels] screen run for screen chart")
+            parser.add_argument("--output", type=Path, help="Landscape PDF path for screen chart")
     parser = commands.add_parser("research", help="Run a weekday report or weekend price and screening workflow")
-    parser.add_argument("profile", choices=("weekday", "weekend"))
+    parser.add_argument("profile", help="Profile name from --profiles")
     parser.add_argument("--profiles", type=Path, default=CONFIG_DIR / "research_profiles.toml")
     parser.add_argument("--download", action="store_true", help="Run the corresponding price update explicitly")
     parser.add_argument("--as-of", help="Timezone-aware cutoff for cached data")
@@ -54,9 +62,11 @@ def _project_path(value):
 def _profile(args):
     with args.profiles.open("rb") as stream:
         data = tomllib.load(stream)
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+", args.profile) or args.profile not in data:
+        raise ValueError(f"Unknown research profile {args.profile!r}; choose from {', '.join(data)}")
     profile = data[args.profile]
     unknown = set(profile) - {"watchlist", "registry", "report_config", "universe_config",
-                              "metric_workers", "batch_size", "chart_workers", "active_screens"}
+                              "metric_workers", "batch_size", "chart_workers", "active_screens", "metrics"}
     if unknown:
         raise ValueError(f"Unknown profile settings: {sorted(unknown)}")
     return profile
@@ -68,17 +78,19 @@ def _screen_path(name):
     return Path(name)
 
 
-def _targets(profile, cache):
+def _profile_selection(profile, loader=load_rows):
     if "watchlist" in profile:
-        selections = load_rows(_project_path(profile["watchlist"]))
-    else:
-        path = _project_path(profile["registry"])
-        if not path.exists():
-            raise ValueError(f"No saved universe at {path}; run the configured universe update first")
-        records = json.loads(path.read_text())["records"]
-        selections = [dict(row, symbol=symbol) for symbol, row in records.items() if row.get("selected")]
+        return loader(_project_path(profile["watchlist"]))
+    path = _project_path(profile["registry"])
+    if not path.exists():
+        raise ValueError(f"No saved universe at {path}; run the configured universe update first")
+    records = json.loads(path.read_text())["records"]
+    return [dict(row, symbol=symbol) for symbol, row in records.items() if row.get("selected")]
+
+
+def _targets(profile, cache):
     targets = []
-    for row in selections:
+    for row in _profile_selection(profile):
         symbol = row["symbol"]
         if not re.fullmatch(r"[A-Z0-9^][A-Z0-9.^=\-]*", symbol):
             raise ValueError(f"Invalid symbol in saved universe: {symbol!r}")
@@ -100,7 +112,7 @@ def _targets(profile, cache):
 
 
 def _build(args, profile, cache, requested):
-    metrics = set(requested)
+    metrics = set(requested) | set(profile.get("metrics", []))
     for name in profile.get("active_screens", []):
         metrics.update(load_screen(_screen_path(name)).metrics)
     # Refresh only pinned/active metrics unless an experimental column is requested again.
@@ -177,18 +189,52 @@ def run(args):
         print(f"{MARKET_CAP_USD} (current screens only)")
         return 0
     if args.command == "screen":
+        if args.action == "chart":
+            from .level_chart_report import chart_saved_level_screen
+
+            if args.run_dir is None:
+                raise ValueError("--run-dir is required for screen chart")
+            args.profile = args.profile or "weekday"
+            profile = _profile(args)
+            config = load_config(_project_path(profile["report_config"]), data_mode="cache_only")
+            destination = (args.output or PROJECT_DIR / "output/pdf" / f"{args.run_dir.resolve().name}_charts.pdf")
+            print(json.dumps(chart_saved_level_screen(args.run_dir, destination, config), indent=2))
+            return 0
+        if not args.name:
+            raise ValueError("--name is required for screen validate, run, and explain")
+        if args.run_dir is not None or args.output is not None:
+            raise ValueError("--run-dir and --output require screen chart")
         screen = load_screen(_screen_path(args.name))
         if args.action == "validate":
-            print(json.dumps({"name": screen.name, "metrics": screen.metrics}, indent=2))
+            details = {"name": screen.name, "metrics": screen.metrics}
+            if screen.levels is not None:
+                details["levels"] = asdict(screen.levels)
+            print(json.dumps(details, indent=2))
             return 0
         if args.action == "explain" and not args.symbol:
             raise ValueError("--symbol is required for screen explain")
+        if screen.levels is None and (args.symbols or args.watchlist or args.charts):
+            raise ValueError("--symbols, --watchlist and --charts require a [levels] screen")
         if args.as_of and MARKET_CAP_USD in screen.metrics:
             raise ValueError("Historical screens require point-in-time market caps; this metric is current only.")
+        args.profile = args.profile or ("weekday" if screen.levels is not None else "weekend")
     profile = _profile(args)
     config = load_config(
         _project_path(profile["report_config"]), data_mode="cache_only", as_of=args.as_of,
     )
+    if args.command == "screen" and screen.levels is not None:
+        symbol = args.symbol.strip().upper() if args.action == "explain" else None
+        if args.symbols:
+            rows = [{"symbol": ticker} for ticker in args.symbols]
+        elif args.watchlist:
+            rows = load_level_watchlist(args.watchlist)
+        elif symbol is not None and args.profile == "weekday":
+            rows = [{"symbol": symbol}]
+        else:
+            rows = _profile_selection(profile, load_level_watchlist)
+        run_level_screen(screen, rows, config, allow_stale=args.allow_stale, symbol=symbol, charts=args.charts,
+                         workers=profile.get("metric_workers", 2))
+        return 0
     cache = FeatureCache(config, PROJECT_DIR / "data/feature_cache", args.profile, as_of=config.as_of)
     if args.command == "metrics":
         if MARKET_CAP_USD in args.metric:
@@ -239,7 +285,11 @@ def run(args):
         print(json.dumps({k: download_result.get(k) for k in ("summary", "stop_reason", "stop_detail")}))
     frame, manifest = _build(args, profile, cache, (m for s in screens for m in s.metrics))
     for screen in screens:
-        _export(screen, frame, manifest, False, config)
+        if screen.levels is not None:
+            run_level_screen(screen, _profile_selection(profile, load_level_watchlist), config,
+                             workers=profile.get("metric_workers", 2))
+        else:
+            _export(screen, frame, manifest, False, config)
     print(json.dumps({"metrics": manifest["coverage"], "generation": manifest["generation"]}, indent=2))
     if download_result:
         return int(bool(

@@ -13,3 +13,21 @@ universe_config = "config/universe.toml"
 metric_workers = 2
 batch_size = 128
 active_screens = []
+
+[shanghai_shenzhen]
+registry = "data/universe/registry/shanghai_shenzhen.json"
+report_config = "config/report.toml"
+universe_config = "config/universe_shanghai_shenzhen.toml"
+metric_workers = 2
+batch_size = 128
+# Cache the base daily and weekly indicators, plus the inputs used by the saved screens.
+active_screens = ["early_uptrend", "rising_sma_green_candles"]
+metrics = ["daily.volume", "weekly.volume", "daily.volume_ratio_50", "weekly.volume_ratio_50"]
+
+[taiwan_korea_japan]
+registry = "data/universe/registry/taiwan_korea_japan.json"
+report_config = "config/report.toml"
+universe_config = "config/universe_taiwan_korea_japan.toml"
+metric_workers = 2
+batch_size = 128
+active_screens = []

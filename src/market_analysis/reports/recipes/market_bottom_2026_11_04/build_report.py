@@ -41,21 +41,22 @@ def main():
     GOLD = "#A97924"
     GRAY = "#586878"
     PALE = "#EDF3F7"
-    plt.rcParams.update(
-        {
-            "font.family": "DejaVu Sans",
-            "font.size": 9,
-            "axes.spines.top": False,
-            "axes.spines.right": False,
-            "axes.labelcolor": GRAY,
-            "xtick.color": GRAY,
-            "ytick.color": GRAY,
-            "axes.edgecolor": "#cad4dc",
-            "grid.color": "#e0e6eb",
-            "figure.facecolor": "white",
-            "axes.titleweight": "bold",
-        }
-    )
+    comparison_style = {
+        "font.family": "DejaVu Sans",
+        "font.size": 9,
+        "axes.spines.top": False,
+        "axes.spines.right": False,
+        "axes.labelcolor": GRAY,
+        "xtick.color": GRAY,
+        "ytick.color": GRAY,
+        "text.color": "black",
+        "axes.edgecolor": "#cad4dc",
+        "grid.color": "#e0e6eb",
+        "axes.facecolor": "white",
+        "figure.facecolor": "white",
+        "savefig.facecolor": "white",
+        "axes.titleweight": "bold",
+    }
 
     def frame(s):
         from market_analysis.reports.history import research_history
@@ -79,7 +80,7 @@ def main():
             t = t.replace(a, b)
         return t
 
-    def price_chart(s, plan=None, market=False):
+    def price_chart(s, plan=None):
         from market_analysis.reports.charts import render_saved_frame
         from market_analysis import Instrument
 
@@ -102,20 +103,10 @@ def main():
         )
 
     for p in PLANS:
-        if not (CHARTS / f'{p["symbol"]}.png').exists():
-            price_chart(p["symbol"], p)
+        price_chart(p["symbol"], p)
     for s in ["SPY", "QQQ", "SOXX"]:
-        if not (CHARTS / f"{s}.png").exists():
-            price_chart(s, market=True)
-    fig, axes = plt.subplots(2, 1, figsize=(8.2, 6), layout="constrained")
-    for s, col in [("SPY", NAVY), ("QQQ", TEAL), ("SOXX", RED), ("XMAG", GOLD), ("IGV", "#9772ba")]:
-        d = frame(s).tail(64)
-        axes[0].plot(d.index, 100 * d.Close / d.Close.iloc[0], label=s, lw=1.5, color=col)
-    axes[0].set_title("The correction is concentrated in technology", loc="left", color=NAVY)
-    axes[0].set_ylabel("First session = 100")
-    axes[0].legend(ncols=5, fontsize=8)
-    axes[0].grid(alpha=0.5)
-    axes[0].xaxis.set_major_formatter(mdates.DateFormatter("%b %d"))
+        if s not in P:
+            price_chart(s)
     stocks = [
         a
         for a in M.values()
@@ -130,17 +121,27 @@ def main():
         eligible = [a for a in stocks if a["mas"][str(n)] is not None]
         breadth_denoms.append(len(eligible))
         breadth.append(100 * sum(a["close"] > a["mas"][str(n)] for a in eligible) / len(eligible))
-    axes[1].bar(["20D", "50D", "150D", "200D"], breadth, color=[TEAL, NAVY, GOLD, "#9772ba"])
-    for i, v in enumerate(breadth):
-        axes[1].text(i, v + 1, f"{v:.1f}%", ha="center")
-    axes[1].set_ylim(0, 100)
-    axes[1].set_ylabel("% above moving average")
-    axes[1].set_title(
-        f"Weak breadth in the supplied stock universe (n={len(stocks)})", loc="left", color=NAVY
-    )
-    axes[1].grid(axis="y", alpha=0.4)
-    fig.savefig(CHARTS / "breadth.png", dpi=170)
-    plt.close(fig)
+    with plt.rc_context(comparison_style):
+        fig, axes = plt.subplots(2, 1, figsize=(8.2, 6), layout="constrained")
+        for s, col in [("SPY", NAVY), ("QQQ", TEAL), ("SOXX", RED), ("XMAG", GOLD), ("IGV", "#9772ba")]:
+            d = frame(s).tail(64)
+            axes[0].plot(d.index, 100 * d.Close / d.Close.iloc[0], label=s, lw=1.5, color=col)
+        axes[0].set_title("The correction is concentrated in technology", loc="left", color=NAVY)
+        axes[0].set_ylabel("First session = 100")
+        axes[0].legend(ncols=5, fontsize=8)
+        axes[0].grid(alpha=0.5)
+        axes[0].xaxis.set_major_formatter(mdates.DateFormatter("%b %d"))
+        axes[1].bar(["20D", "50D", "150D", "200D"], breadth, color=[TEAL, NAVY, GOLD, "#9772ba"])
+        for i, v in enumerate(breadth):
+            axes[1].text(i, v + 1, f"{v:.1f}%", ha="center")
+        axes[1].set_ylim(0, 100)
+        axes[1].set_ylabel("% above moving average")
+        axes[1].set_title(
+            f"Weak breadth in the supplied stock universe (n={len(stocks)})", loc="left", color=NAVY
+        )
+        axes[1].grid(axis="y", alpha=0.4)
+        fig.savefig(CHARTS / "breadth.png", dpi=170)
+        plt.close(fig)
     W, H = 595.276, 841.89
     L = 40
     CW = W - 2 * L

@@ -9,7 +9,7 @@ from ..charts import MA_COLOURS, BACKGROUND
 from ..utils import atomic_json
 from .charts import render_saved_frame
 
-THEME_VERSION = "market-analysis-v1"
+THEME_VERSION = "market-analysis-v2"
 
 
 def make_charts(work, symbols=None, *, plans_path=None):

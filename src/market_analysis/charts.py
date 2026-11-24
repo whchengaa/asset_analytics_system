@@ -14,15 +14,18 @@ import textwrap
 import numpy as np
 import pandas as pd
 
+from .config import ReportConfig
 from .constants import CATEGORY_ORDER, RSI_PERIOD, category_key, ordered_instruments
+from .prices import bollinger_bands, moving_average
 from .utils import atomic_json, package_versions
 
 BACKGROUND, GRID = "#101113", "#27292c"
 NAVY, INK, MUTED, TEAL, RED = "#eceef0", "#dedfe1", "#95999e", "#00a66b", "#ee3559"
 # Futubull reference: MA10 white, MA20 pink, MA50 pale yellow,
 # MA150 gold, MA200 blue. Volume MA uses the pale-yellow line.
-MA_COLOURS = {200: "#2d79ed", 150: "#d0a024", 50: "#f1d58b", 20: "#e79dbb", 10: "#dedfe1"}
-BB_UPPER, BB_LOWER = "#79631f", "#15556a"
+MA_COLOURS = {200: "#2d79ed", 150: "#d0a024", 50: "#f5db94", 20: "#efa6c3", 10: "#dedfe1"}
+BB_UPPER, BB_LOWER = "#9b803a", "#47899e"
+PRICE_ACCENT = "#eb802e"
 _CONFIGURED = False
 
 
@@ -140,6 +143,44 @@ def draw_price_bars(ax, x, selected, candlestick):
     else:
         ax.plot(x, selected["Close"], color=INK, linewidth=1.4, label="Close", zorder=4)
 
+
+def _style_chart_axis(ax, *, y_grid=True):
+    ax.set_facecolor(BACKGROUND)
+    ax.set_axisbelow(True)
+    ax.grid(axis="both" if y_grid else "x", color=GRID, linewidth=0.55)
+    ax.tick_params(labelsize=8, colors=MUTED, length=0)
+    for spine in ax.spines.values():
+        spine.set_visible(True)
+        spine.set_color(GRID)
+        spine.set_linewidth(0.55)
+
+
+def _draw_bollinger_bands(ax, x, frame, *, middle_is_ma):
+    if not middle_is_ma:
+        ax.plot(x, frame["BB_middle"], color=MA_COLOURS[20], linewidth=1, label="BOLL middle")
+    ax.plot(x, frame["BB_upper"], color=BB_UPPER, linewidth=1.15, label="BOLL upper")
+    ax.plot(x, frame["BB_lower"], color=BB_LOWER, linewidth=1.15, label="BOLL lower")
+
+
+def _draw_volume(ax, x, volume, average, colours, window):
+    from matplotlib.ticker import FuncFormatter, MaxNLocator
+
+    _style_chart_axis(ax)
+    ax.bar(x, volume, width=0.65, color=colours, edgecolor="none", alpha=0.94)
+    ax.plot(x, average, color=MA_COLOURS[50], linewidth=1.2, label=f"MAVOL{window}", zorder=3)
+    ax.set_ylabel("Volume", fontsize=8)
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda value, _: format_volume(value)))
+    ax.yaxis.set_major_locator(MaxNLocator(nbins=3, prune="lower"))
+
+
+def _draw_rsi(ax, x, rsi):
+    _style_chart_axis(ax, y_grid=False)
+    ax.plot(x, rsi, color=MA_COLOURS[50], linewidth=1.25, zorder=3)
+    for level in (30, 50, 70):
+        ax.axhline(level, color=MUTED, linestyle=(0, (4, 4)), linewidth=0.8)
+    ax.set_yticks([30, 50, 70])
+
+
 def plot_stock(report, symbol, timeframe):
     from matplotlib.ticker import FuncFormatter, MaxNLocator
 
@@ -176,47 +217,25 @@ def plot_stock(report, symbol, timeframe):
     candle_colours = np.where(selected["Close"] >= selected["Open"], TEAL, RED)
     volume = config.show_volume and selected["Volume"].notna().any()
     # Reserve the right margin for the latest-price badge in preview and exports.
-    price_bottom = 0.285 if volume else 0.185
+    price_bottom = 0.315 if volume else 0.185
     ax = fig.add_axes([0.08, price_bottom, 0.815, 0.86 - price_bottom])
+    _style_chart_axis(ax)
     if volume:
-        volume_ax = fig.add_axes([0.08, 0.179, 0.815, 0.07], sharex=ax)
-        volume_ax.bar(x, selected["Volume"], width=0.68, color=candle_colours, edgecolor="none", alpha=0.94)
-        volume_ax.plot(
+        volume_ax = fig.add_axes([0.08, 0.179, 0.815, 0.10], sharex=ax)
+        _draw_volume(
+            volume_ax,
             x,
+            selected["Volume"],
             selected[f"Volume_SMA_{config.volume_ma_window}"],
-            color=MA_COLOURS[50],
-            linewidth=1.2,
-            label=f"MAVOL{config.volume_ma_window}",
-            zorder=3,
+            candle_colours,
+            config.volume_ma_window,
         )
-        volume_ax.set_ylabel("Volume", fontsize=8)
-        volume_ax.yaxis.set_major_formatter(FuncFormatter(lambda value, _: format_volume(value)))
-        volume_ax.yaxis.set_major_locator(MaxNLocator(nbins=2))
-        volume_ax.tick_params(labelsize=8)
-        volume_ax.grid(axis="both", color=GRID, linewidth=0.5)
         volume_ax.tick_params(axis="x", labelbottom=False)
     ax.tick_params(axis="x", labelbottom=False)
     rsi_ax = fig.add_axes([0.08, 0.045, 0.815, 0.108], sharex=ax)
     rsi = selected[f"RSI_{RSI_PERIOD}"]
-    rsi_colour = MA_COLOURS[50]
-    rsi_ax.plot(x, rsi, color=rsi_colour, linewidth=1.25, zorder=3)
-    for level in (30, 50, 70):
-        rsi_ax.axhline(level, xmin=0.033, color=MUTED, linestyle=(0, (4, 4)), linewidth=0.8)
-        rsi_ax.text(
-            0.003,
-            level,
-            str(level),
-            transform=rsi_ax.get_yaxis_transform(),
-            va="center",
-            color=MUTED,
-            fontsize=8,
-            bbox={"facecolor": BACKGROUND, "edgecolor": "none", "pad": 0.7},
-        )
+    _draw_rsi(rsi_ax, x, rsi)
     rsi_ax.set_ylim(max(0, min(30, rsi.min()) - 7), min(100, max(70, rsi.max()) + 7))
-    rsi_ax.set_yticks([])
-    rsi_ax.tick_params(axis="x", labelsize=8)
-    rsi_ax.spines[["top", "right"]].set_visible(True)
-    rsi_ax.grid(axis="x", color=GRID, linewidth=0.5)
     latest_rsi = rsi.iloc[-1]
     value = f"{latest_rsi:.3f}" if pd.notna(latest_rsi) else "N/A"
     rsi_ax.text(0, 1.06, "RSI", transform=rsi_ax.transAxes, va="bottom", fontsize=8)
@@ -226,7 +245,7 @@ def plot_stock(report, symbol, timeframe):
         f"RSI{RSI_PERIOD}:{value}",
         transform=rsi_ax.transAxes,
         va="bottom",
-        color=rsi_colour,
+        color=MA_COLOURS[50],
         fontsize=8,
     )
     draw_price_bars(ax, x, selected, config.chart_type == "candlestick")
@@ -240,16 +259,12 @@ def plot_stock(report, symbol, timeframe):
             label=f"SMA {window}{unit}",
         )
     if config.show_bollinger:
-        if config.bb_window not in config.ma_windows:
-            ax.plot(x, selected["BB_middle"], color=MA_COLOURS[20], linewidth=1, label="BOLL middle")
-        ax.plot(x, selected["BB_upper"], color=BB_UPPER, linewidth=1, label="BOLL upper")
-        ax.plot(x, selected["BB_lower"], color=BB_LOWER, linewidth=1, label="BOLL lower")
+        _draw_bollinger_bands(ax, x, selected, middle_is_ma=config.bb_window in config.ma_windows)
     latest_price = float(last["Close"])
-    price_colour = "#d47625"
     ax.axhline(
         latest_price,
-        color=price_colour,
-        linewidth=0.8,
+        color=PRICE_ACCENT,
+        linewidth=1.0,
         linestyle=(0, (5, 4)),
         alpha=0.85,
         gid="current_price_line",
@@ -265,7 +280,7 @@ def plot_stock(report, symbol, timeframe):
         fontsize=9,
         color=BACKGROUND,
         weight="bold",
-        bbox={"boxstyle": "round,pad=.3", "facecolor": price_colour, "edgecolor": "none"},
+        bbox={"boxstyle": "round,pad=.3", "facecolor": PRICE_ACCENT, "edgecolor": "none"},
         annotation_clip=False,
         zorder=20,
         gid="current_price_label",
@@ -301,12 +316,9 @@ def plot_stock(report, symbol, timeframe):
             zorder=21,
             gid="extended_price_label",
         )
-    ax.spines["right"].set_visible(True)
     ax.set_yscale(config.price_scale)
-    ax.set_ylabel(f"Price ({item.currency})")
-    ax.grid(axis="both", color=GRID, linewidth=0.55)
+    ax.set_ylabel(f"Price ({item.currency})", fontsize=9)
     ax.set_xlim(-1, len(selected))
-    ax.tick_params(labelsize=8)
     # Trading bars have equal spacing, like the reference, without empty weekends.
     rsi_ax.xaxis.set_major_locator(MaxNLocator(nbins=7, integer=True))
 
@@ -335,11 +347,11 @@ def plot_stock(report, symbol, timeframe):
         )
     if volume:
         fig.text(
-            0.065, 0.263, f"VOL: {format_volume(last_bar['Volume'])}", fontsize=8, color=candle_colours[-1]
+            0.08, 0.292, f"VOL: {format_volume(last_bar['Volume'])}", fontsize=8, color=candle_colours[-1]
         )
         fig.text(
             0.32,
-            0.263,
+            0.292,
             f"MAVOL{config.volume_ma_window}{unit}: {format_volume(last_bar[f'Volume_SMA_{config.volume_ma_window}'])}",
             fontsize=8,
             color=MA_COLOURS[50],
@@ -589,7 +601,7 @@ def pack_chart_pages(source, destination, intro_count, charts, capacity, plan, i
         if individual is not None:
             return PdfReader(individual[offset]).pages[0]
         return reader.pages[intro_count + offset]
-    columns, rows = {1: (1, 1), 9: (3, 3), 12: (4, 3)}[capacity]
+    columns, rows = {1: (1, 1), 4: (2, 2), 9: (3, 3), 12: (4, 3)}[capacity]
     first_chart = get_chart(*charts[0])
     size = (
         (float(first_chart.mediabox.width) / 72, float(first_chart.mediabox.height) / 72)
@@ -614,10 +626,15 @@ def pack_chart_pages(source, destination, intro_count, charts, capacity, plan, i
             plt.close(fig)
         sheet = writer.add_page(PdfReader(buffer).pages[0])
         sheet_width, sheet_height = float(sheet.mediabox.width), float(sheet.mediabox.height)
+        sheet_columns, sheet_rows = columns, rows
+        if capacity == 4 and 0 < len(batch) < 3:
+            sheet_columns, sheet_rows = len(batch), 1
         for slot, (item, timeframe) in enumerate(batch):
-            row, column = divmod(slot, columns)
-            w, h = sheet_width / columns, sheet_height / rows
+            row, column = divmod(slot, sheet_columns)
+            w, h = sheet_width / sheet_columns, sheet_height / sheet_rows
             x, y = column * w, sheet_height - (row + 1) * h
+            if capacity == 4 and len(batch) == 3 and slot == 2:
+                x = (sheet_width - w) / 2
             chart = get_chart(item, timeframe)
             chart_width, chart_height = float(chart.mediabox.width), float(chart.mediabox.height)
             scale = min(w / chart_width, h / chart_height)
@@ -927,14 +944,53 @@ def export_report(report):
     return outputs
 
 
-def plot_research_period(frame, request):
-    """Render one period with ledger-supplied marker dates and coordinates."""
+def _draw_level_labels(ax, levels):
+    """Space labels vertically while pointing to their exact price coordinates."""
+    low, high = ax.get_ylim()
+    ordered = sorted(levels, key=lambda level: level["price"])
+    spacing = min(.115 if any("\n" in level["label"] for level in ordered) else .085,
+                  .9 / max(1, len(ordered) - 1))
+    previous = .05 - spacing
+    for i, level in enumerate(ordered):
+        height = (level["price"] - low) / (high - low)
+        ceiling = .95 - (len(ordered) - i - 1) * spacing
+        height = max(previous + spacing, min(height, ceiling))
+        previous = height
+        color = _level_color(level["side"])
+        ax.annotate(level["label"], xy=(1, level["price"]), xycoords=("axes fraction", "data"),
+                    xytext=(1.055, height), textcoords="axes fraction", va="center", ha="left",
+                    color=color, fontsize=min(10, 252 * spacing), annotation_clip=False,
+                    arrowprops={"arrowstyle": "-", "color": color, "lw": .75, "relpos": (0, .5)},
+                    zorder=14)
+
+
+def _level_color(side):
+    return "#6ce3b5" if side == "support" else "#ff8194"
+
+
+def plot_research_period(frame, request, *, dates=None, config=None):
+    """Render annotated dates using indicators warmed up on the observed history."""
     from matplotlib.ticker import FuncFormatter, MaxNLocator
 
     plt = plotting()
+    if config is None:
+        config = ReportConfig(**({"show_bollinger": request["show_bollinger"]}
+                                if "show_bollinger" in request else {}))
     markers = request["markers"]
-    label_rows = math.ceil(len(markers) / 2)
+    direct = request.get("marker_style") == "direct"
+    label_rows = 0 if direct else math.ceil(len(markers) / 2)
     panels = request["panels"]
+    index = frame.index if dates is None else dates
+    history = frame
+    frame = history.reindex(index)
+    if config.show_bollinger:
+        bands = bollinger_bands(history["Close"], config.bb_window, config.bb_std, config.bb_ddof)
+        for name, values in bands.items():
+            frame[f"BB_{name}"] = values
+    if "Volume" in panels:
+        volume_average = moving_average(history["Volume"], config.volume_ma_window).reindex(index)
+    levels = request.get("price_levels", ())
+    labeled_levels = [level for level in levels if level.get("label")]
     chart_height = 4.5 + 1.15 * len(panels)
     footer_height = 0.8 + 0.25 * label_rows
     height = chart_height + footer_height + 1.25
@@ -946,32 +1002,85 @@ def plot_research_period(frame, request):
     fig.text(.055, 1 - .79 / height,
              f"Shown {request['display_start']} to {request['display_end']}   |   "
              f"Measured {request['measurement_label']}", fontsize=10)
-    gridspec = fig.add_gridspec(1 + len(panels), 1, left=.082, right=.96,
-                               top=1 - 1.3 / height, bottom=footer_height / height,
+    zones = any("lower" in level for level in levels)
+    right = .73 if zones else .76 if labeled_levels else .96
+    headers = {}
+    if direct:
+        ratios = [.66, 3.6, *([.32, 1.15] * len(panels))]
+        grid = fig.add_gridspec(len(ratios), 1, left=.082, right=right,
+                               top=1 - 1.29 / height, bottom=footer_height / height,
+                               height_ratios=ratios, hspace=.12)
+        price = fig.add_subplot(grid[1])
+        panel_axes = {name: fig.add_subplot(grid[2 * i + 3], sharex=price)
+                      for i, name in enumerate(panels)}
+        for i, ax in enumerate([price, *panel_axes.values()]):
+            header = fig.add_subplot(grid[2 * i])
+            header.set_axis_off()
+            headers[ax] = header
+    else:
+        grid = fig.add_gridspec(1 + len(panels), 1, left=.082, right=right,
+                               top=1 - 1.42 / height, bottom=footer_height / height,
                                height_ratios=[4, *([1.15] * len(panels))], hspace=.14)
-    price = fig.add_subplot(gridspec[0])
-    panel_axes = {name: fig.add_subplot(gridspec[i + 1], sharex=price)
-                  for i, name in enumerate(panels)}
+        price = fig.add_subplot(grid[0])
+        panel_axes = {name: fig.add_subplot(grid[i + 1], sharex=price)
+                      for i, name in enumerate(panels)}
     axes = [price, *panel_axes.values()]
-    index = frame.index
     x = np.arange(len(frame))
     candles = frame[["Open", "High", "Low", "Close"]].notna().all(axis=1).any()
+    _style_chart_axis(price)
     draw_price_bars(price, x, frame, candles)
     price.set_ylabel(f"{'Price' if candles else 'Close line'} ({request['unit']})")
-    for column in request["overlays"]:
-        window = int(column.split("_")[-1])
-        price.plot(x, frame[column], color=MA_COLOURS.get(window), lw=1.2, label=f"SMA {window}")
-    if request["overlays"]:
-        price.legend(loc="upper left", fontsize=8, framealpha=.85, ncol=4)
+    plotted_touches = set()
+    for index_offset, level in enumerate(levels):
+        color = _level_color(level["side"])
+        lower, upper = level.get("lower", level["price"]), level.get("upper", level["price"])
+        if lower != upper:
+            price.axhspan(lower, upper, facecolor=color, alpha=.18, edgecolor="none", zorder=1)
+        for edge in (lower, upper) if lower != upper else (lower,):
+            price.axhline(edge, color=color, linestyle=(index_offset % 3, (1, 2)), lw=1.45, zorder=5)
+        for touch in level.get("touches", ()):
+            key = (touch["date"], touch["price"], level["side"])
+            if key not in plotted_touches:
+                price.scatter(index.get_loc(pd.Timestamp(touch["date"])), touch["price"],
+                              s=21, facecolor=BACKGROUND, edgecolor=color, linewidth=1, zorder=7)
+                plotted_touches.add(key)
+    overlays = {int(column.split("_")[-1]): column for column in request["overlays"]}
+    for window, column in sorted(overlays.items()):
+        legend = f"MA{window}"
+        if direct and frame[column].isna().all():
+            legend += " (warm-up)"
+        price.plot(x, frame[column], color=MA_COLOURS.get(window), lw=1.25, label=legend)
+    if config.show_bollinger:
+        matching_ma = overlays.get(config.bb_window)
+        middle_is_ma = matching_ma is not None and np.allclose(frame[matching_ma], frame["BB_middle"], equal_nan=True)
+        _draw_bollinger_bands(price, x, frame, middle_is_ma=middle_is_ma)
+    if overlays or config.show_bollinger:
+        if direct:
+            handles, names = price.get_legend_handles_labels()
+            headers[price].legend(handles, names, loc="lower left", bbox_to_anchor=(0, 1.13),
+                                  fontsize=8, ncol=7, frameon=False, labelcolor="linecolor", borderaxespad=0)
+        else:
+            price.legend(loc="lower left", bbox_to_anchor=(0, 1.01), fontsize=8,
+                         ncol=7, frameon=False, labelcolor="linecolor", borderaxespad=0)
     for name, ax in panel_axes.items():
-        ax.plot(x, frame[name], color=MA_COLOURS[50], lw=1.25)
-        ax.set_ylabel(name.removeprefix("daily.").removeprefix("weekly.").upper().replace("_", " "), fontsize=8)
+        label = name.rsplit(".", 1)[-1]
+        if name == "Volume":
+            colours = np.where(frame["Close"] >= frame["Open"], TEAL, RED)
+            _draw_volume(ax, x, frame[name], volume_average, colours, config.volume_ma_window)
+            continue
+        if label.startswith("rsi_"):
+            _draw_rsi(ax, x, frame[name])
+        else:
+            _style_chart_axis(ax)
+            ax.plot(x, frame[name], color=MA_COLOURS[50], lw=1.25)
+        ax.set_ylabel(label.upper().replace("_", " "), fontsize=8)
     for line in request["thresholds"]:
         ax = panel_axes.get(line["metric"])
         if ax is not None:
-            ax.axhline(line["y"], color=MUTED, linestyle="--", lw=.8)
-            ax.text(.985, line["y"], f' Threshold {line["y"]:g}', transform=ax.get_yaxis_transform(),
-                    ha="right", va="bottom", fontsize=8, color=MUTED)
+            ax.axhline(line["y"], color=PRICE_ACCENT, linestyle=(0, (4, 4)), lw=.8)
+            ax.annotate(f'Threshold {line["y"]:g}', xy=(.012, line["y"]), xycoords=ax.get_yaxis_transform(),
+                        xytext=(0, 2), textcoords="offset points", va="bottom", fontsize=8, color=PRICE_ACCENT,
+                        bbox={"facecolor": BACKGROUND, "edgecolor": "none", "pad": .8, "alpha": .85})
     if request.get("shade"):
         first, last = (index.get_loc(pd.Timestamp(request[k])) for k in ("measurement_start", "measurement_end"))
         for ax in axes:
@@ -981,6 +1090,7 @@ def plot_research_period(frame, request):
               "sell": ("#ff8194", "v"), "valuation": ("#b8a9ff", "s"),
               "indicator": ("#f2c56e", "o")}
     occupied = {}
+    direct_labels = []
     for n, marker in enumerate(markers, 1):
         pos = index.get_loc(pd.Timestamp(marker["date"]))
         y = marker["y"]
@@ -988,7 +1098,12 @@ def plot_research_period(frame, request):
         color, shape = styles[marker["kind"]]
         if marker["kind"] == "signal":
             for panel in axes:
-                panel.axvline(pos, color=color, alpha=.32, lw=.8, linestyle=":")
+                if not direct or panel is not price:
+                    panel.axvline(pos, color=color, alpha=.32, lw=.8, linestyle=":")
+        if direct:
+            offset = marker.get("leader_offset", .46) if ax is price else 0
+            direct_labels.append((ax, pos + offset, y, marker["text"], color))
+            continue
         ax.scatter(pos, y, s=34, marker=shape, color=color, zorder=7)
         bucket = (ax, int(pos / max(1, len(index) / 15)))
         slot = occupied.get(bucket, 0)
@@ -1005,16 +1120,50 @@ def plot_research_period(frame, request):
         fig.text(.055 + .46 * ((n - 1) % 2), (footer_height - .30 - .25 * ((n - 1) // 2)) / height,
                  details, color=color, fontsize=8.5)
     for ax in axes:
-        ax.grid(color=GRID, linewidth=.55)
-        ax.tick_params(labelsize=8)
         ax.margins(y=.20)
     for ax in axes[:-1]:
         ax.tick_params(axis="x", labelbottom=False)
-    axes[-1].xaxis.set_major_locator(MaxNLocator(nbins=8, integer=True))
+    axes[-1].xaxis.set_major_locator(MaxNLocator(nbins=6 if labeled_levels else 8, integer=True))
     axes[-1].xaxis.set_major_formatter(FuncFormatter(
         lambda tick, _: index[int(round(tick))].strftime("%Y-%m-%d") if 0 <= round(tick) < len(index) else ""
     ))
     price.set_xlim(-1.5, len(index) + .5)
+    if direct_labels:
+        _draw_direct_labels(fig, direct_labels, headers, price)
+    if labeled_levels:
+        _draw_level_labels(price, labeled_levels)
     if request.get("note"):
         fig.text(.055, .18 / height, textwrap.fill(request["note"], 154), color=MUTED, fontsize=8)
     return fig
+
+
+def _draw_direct_labels(fig, labels, headers, price):
+    """Keep callouts above each plot and price leaders between candles."""
+    from matplotlib.patches import ConnectionPatch
+
+    for ax, header in headers.items():
+        marks = sorted((mark[1:] for mark in labels if mark[0] == ax), key=lambda mark: mark[0])
+        if not marks:
+            continue
+        x_left, x_right = ax.get_xlim()
+        for i, (at, y, label, color) in enumerate(marks):
+            # Only the thin leader enters the plot. Its price segment sits
+            # outside the candle body and stops at the exact marker height.
+            pos = (i + .5) / len(marks) if len(marks) > 1 else np.clip(
+                (at - x_left) / (x_right - x_left), .12, .88
+            )
+            header.text(pos, .61, label, transform=header.transAxes,
+                        ha="center", va="center", fontsize=9, color=color,
+                        gid="direct_callout")
+            fig.add_artist(ConnectionPatch(
+                (pos, .30), (at, 1), coordsA=header.transAxes, coordsB=ax.get_xaxis_transform(),
+                color=color, alpha=.58, linewidth=.65, zorder=8,
+            ))
+            fig.add_artist(ConnectionPatch(
+                (at, 1), (at, y), coordsA=ax.get_xaxis_transform(), coordsB=ax.transData,
+                color=color, alpha=.58, linewidth=.65, zorder=8,
+            ))
+            if ax is price:
+                ax.hlines(y, at - .065, at + .065, color=color, linewidth=1.2, zorder=9)
+            else:
+                ax.scatter(at, y, s=15, color=color, zorder=9)

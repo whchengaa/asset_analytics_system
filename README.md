@@ -50,7 +50,7 @@ asset_analytics_system/
 
 Actual captured price data and images are stored once in the object directories. Relative symlinks preserve historical filenames and Markdown image references. These are aliases to local files inside this directory, not duplicate copies or network links. Keep symlinks when copying this project.
 
-The Git repository contains the source, tests, configuration, and documentation. Market data, charts, generated reports, and migration records are stored locally. Restore those artifacts separately when running historical workflows from a fresh checkout. In the original workspace, the `python_scripts` symlink keeps existing absolute paths in archived reports working.
+The Git repository contains the source, tests, configuration, and documentation. Market data, charts, generated reports, and migration records are stored locally. Restore those artifacts separately when running historical workflows from a fresh checkout.
 
 ## Install
 
@@ -99,7 +99,9 @@ Standard inputs accept the preserved JSON watchlist, a simple CSV (`symbol,categ
 
 Both chart modes share raw provider OHLCV plus `Adj Close`, since adjustment basis is applied at calculation time. The standard configured basis remains split/dividend adjusted; entry plans use their declared basis. There is no separate active cache for entry plans or individual daily/weekly reports.
 
-The original chart functions retain daily/weekly candles, six-month defaults, warm-up history, ordered categories, MA10/20/50/150/200, optional Bollinger bands, volume averages, Wilder RSI, extended-hours overlays, logarithmic/linear scales, current-close badges and unavailable-data status output. PDF layouts support 1, 9 or 12 charts per page with category dividers. Output modes retain PDF, PNG, HTML, numeric screening/valuation/status CSVs, matching visible chart-data CSVs, snapshots and manifests. `images_csv` skips PDF/HTML.
+Price charts use the dark palette in `futu-chart-style.jpg` and show 20-bar Bollinger Bands at two population standard deviations by default. The window uses bars at the chart's frequency and includes available history before the display range. Use `market-analysis report --no-bollinger` or `show_bollinger = false` in report settings to hide the bands.
+
+Standard and entry-plan charts retain daily/weekly candles, six-month defaults, ordered categories, MA10/20/50/150/200, volume averages, Wilder RSI, extended-hours overlays, logarithmic/linear scales, current-close badges and unavailable-data status output. PDF layouts support 1, 9 or 12 charts per page with category dividers. Output modes retain PDF, PNG, HTML, numeric screening/valuation/status CSVs, matching visible chart-data CSVs, snapshots and manifests. `images_csv` skips PDF/HTML.
 
 Console filters/sorting and optional preview pages affect screening and previews; exports still include the full enabled input. `screening.filter_summary` and `screening.preview_figures` are also available to Python callers. Figures returned by the preview generator should be closed after display/save.
 
@@ -179,7 +181,26 @@ mode = "list"
 symbols = ["7203.T", "6758.T", "9984.T"]
 ```
 
-Group names are user-defined. Equity/ETF list markets currently support US, HK, SH, SZ, JP, KR and FR. FX uses market `FX`, crypto uses `CRYPTO`, and the supported sovereign-yield benchmarks use logical market `US` (their actual calendar comes from validated metadata). An entirely new market needs a code mapping/calendar/timezone; `all_listed` additionally needs a source adapter. Unsupported combinations fail before network work.
+Group names are user-defined. Equity/ETF list markets currently support US, HK, SH, SZ, TW, JP, KR and FR. FX uses market `FX`, crypto uses `CRYPTO`, and the supported sovereign-yield benchmarks use logical market `US` (their actual calendar comes from validated metadata). An entirely new market needs a code mapping/calendar/timezone; `all_listed` additionally needs a source adapter. Unsupported combinations fail before network work.
+
+`config/universe_shanghai_shenzhen.toml` discovers Shanghai Main Board and STAR stocks and Shenzhen Main Board and ChiNext stocks from the exchange directories, including A shares, B shares and listed CDRs. The profile uses the same Yahoo request pacing and the same price and valuation caches as `config/universe.toml`. Its `registry_name` selects `data/universe/registry/shanghai_shenzhen.json`, so a China run and a default run each retain their own active selection.
+
+```bash
+uv run market-analysis universe preview --config config/universe_shanghai_shenzhen.toml --refresh
+uv run market-analysis prices backfill --config config/universe_shanghai_shenzhen.toml --until-done
+uv run market-analysis stocks update --config config/universe_shanghai_shenzhen.toml
+uv run market-analysis metrics build --profile shanghai_shenzhen
+```
+
+The last command caches the base daily and weekly indicators, volume metrics and the technical inputs used by the two saved screens for this profile. Check the price and valuation coverage reports for provider gaps before interpreting the results.
+
+The `taiwan_korea_japan` research profile points to one universe config and one registry. It groups stocks and ETFs from TWSE and TPEx, KOSPI and KOSDAQ, and the Tokyo Stock Exchange. Stock discovery uses the Taiwan ISIN directories, KRX KIND and the JPX month-end workbook. ETF discovery uses the Taiwan and JPX directories and Naver Finance's Korean ETF directory. The KRX company list omits separate preferred counters. KONEX, Tokyo PRO Market and Japanese five-character share classes appear in the unresolved list pending a verified Yahoo symbol mapping. JPX's combined ETF/ETN category is filtered by the published ETN product names in the workbook. Every selected listing remains a Yahoo validation candidate.
+
+```bash
+uv run market-analysis universe preview --config config/universe_taiwan_korea_japan.toml --refresh
+uv run market-analysis prices backfill --config config/universe_taiwan_korea_japan.toml --until-done
+uv run market-analysis metrics build --profile taiwan_korea_japan
+```
 
 US/HK `all_listed` uses Nasdaq Trader's two listing directories and HKEX's full securities XLSX. US security-name heuristics distinguish common/ordinary and voting shares, American depositary shares/receipts, preferred shares and explicitly named REITs. These source classifications are candidates, not an authoritative global security master. Valid US non-ETF symbols without a clear security-class name remain labeled unresolved but enter the equity validation queue, so listings such as TSM are not silently omitted; Yahoo must still confirm equity identity. Unresolved symbol mappings and HK categories remain outside the selected universe. HK ETF discovery uses the exchange's `Exchange Traded Funds` subcategory; separately classified leveraged/inverse ETPs are excluded. Warrants, rights, debt and test issues are excluded. Source identifiers, classifications, source-declared dates, capture times and hashes remain available for review. Current listings do not provide a survivorship-free historical universe.
 
@@ -197,9 +218,9 @@ HK subscription-rights short names ending in `RTS` or `RIGHTS` are excluded even
 
 Updates use completed sessions, the fourteen-day overlap and the existing adjustment-change checks. Periodic full refreshes are staggered across symbols. Metadata is cached. FX dates use a documented UTC Monday-Friday observation policy, completing at the next UTC midnight plus close delay; provider anomalies are reported. Crypto uses UTC seven-day bars. Sovereign yields retain raw provider levels with `provider_yield_level_unverified` units: no assumed percentage scaling or total-return interpretation. GOVT/IGOV are ETF prices, not individual government-bond prices. Missing macro volume/OHLC fields stay missing; no prices are fabricated.
 
-`YahooProvider` uses a guarded curl-cffi session. Every HTTP send, including redirects, authentication and library retries, is paced and counted. The tested yfinance version is pinned in `pyproject.toml`/`uv.lock`. Request timing and cooldown state are shared under `data/ingestion/`; a Yahoo-job lock coordinates ingestion, reports and valuations. This coordinates this project's callers, not other applications using the same connection. Report metadata providers share pacing/cooldown state; a price ingestion command shares one request budget across all its provider work.
+`YahooProvider` uses a guarded curl-cffi session. Every HTTP send, including redirects, authentication and library retries, is paced and counted. The tested yfinance version is pinned in `pyproject.toml`/`uv.lock`. Request timing and cooldown state are shared under `data/ingestion/`. A Yahoo-job lock coordinates ingestion, reports and valuations in this project. All bundled profiles use a ten-minute cooldown after Yahoo returns HTTP 401, 403 or 429. A longer Yahoo `Retry-After` takes precedence. A price ingestion command shares one request budget across all its provider work.
 
-HTTP 429 stops new sends, saves progress and persists a cooldown of at least thirty minutes, respecting `Retry-After`. Repeated blocks increase the cooldown up to the configured policy ceiling (a longer server `Retry-After` is still honored). Authentication blocks also stop conservatively. Restarting cannot bypass cooldown. Timeouts use bounded backoff; repeated missing/invalid instruments stop the job after three consecutive failures. Identifiable pauses propagate even when yfinance internally catches an exception.
+The guard saves progress and stops new sends during a cooldown. All profiles read the persisted deadline across restarts. Timeouts use bounded backoff. Three consecutive missing or invalid instruments stop the job. Identifiable pauses propagate even when yfinance internally catches an exception.
 
 Each run saves selection/configuration, package versions, symbol outcomes, remaining jobs, request events and elapsed time in `output/research/market_coverage/`; checkpoints and the registry live under `data/ingestion/` and `data/universe/registry/`. Request events omit URLs, cookies and authentication values. A deliberate symbol cap is a successful partial run. Failed/stale data, active cooldown or exhausted HTTP budget return nonzero with resumable progress. Cache writes have a write-ahead metadata record to recover interruption between data and metadata replacement. Existing object aliases and older captures are preserved; completed jobs run asset consolidation/auditing.
 
@@ -326,6 +347,67 @@ config/weekday_report.toml --watchlist PATH`. For combined PDF and PNG output, s
 between output formats. The default is two chart workers and two metric workers, independently
 configurable in the profiles.
 
+## Support and resistance screen
+
+Run the saved screen from the project directory with any ticker list:
+
+```bash
+uv run market-analysis screen run --name near_support_resistance --symbols NVDA AAPL 0700.HK
+uv run market-analysis screen run --name near_support_resistance --watchlist /path/to/tickers.csv --charts 3
+uv run market-analysis screen run --name near_support_resistance --profile weekday
+uv run market-analysis screen explain --name near_support_resistance --symbol NVDA --as-of 2026-11-06T23:00:00Z
+```
+
+JSON accepts an array of ticker strings or watchlist records with `symbol` and optional `category`
+and `enabled`. CSV requires a `symbol` header and accepts those same optional fields. Inline and file
+inputs override the profile selection. The default levels profile is `weekday`; pass a different
+profile to use its saved selection and price settings. Symbols are case normalized and deduplicated.
+The screen uses cached prices. Missing or unsupported inputs are reported per ticker. Stale prices
+are unresolved unless you pass `--allow-stale`, and every result includes its actual close date.
+
+The [saved configuration](config/screens/near_support_resistance.toml) searches the last 252
+completed sessions. A swing low needs five prior lows at or above it and three later lows above it.
+It also needs a closing rebound of at least the larger of 8% and twice ATR14 at the swing, within
+20 sessions and before a fresh intraday low. Swing highs reverse those rules. Both checks must have
+completed before the level is eligible. Two consecutive later closes beyond a level by more than
+half of each session's ATR break it. Historical cutoffs use the cache revision available at run time.
+
+The screen also evaluates the 50-, 150-, and 200-day SMAs as potential support. A latest close within
+3% above support or below resistance qualifies, including the boundary. Change `levels.mode` to
+`support` or `resistance` to screen one side. Exchange-session gaps restart the usable history;
+the results report the scan coverage and any unavailable SMAs. A valid match can qualify with
+partial coverage.
+
+Each run publishes `matches.csv` sorted by nearest qualifying level, `results.csv` for the entire
+selection, `levels.csv` with confirmed and broken swings and the evaluated SMAs, a chart-ready
+`watchlist.json`, and a `run.json` with settings, cutoff, and output checksums. The results include
+the price source checksum and distance in percent and ATR units. `--charts N` renders annotated
+charts for the first N matches in the run folder. Use `screen validate --name near_support_resistance`
+to inspect the effective settings.
+
+Reproduce charts for every ticker in a saved shortlist and assemble a landscape PDF:
+
+```bash
+uv run market-analysis screen chart --run-dir output/research/screens/PATH_TO_RUN \
+  --output output/pdf/watchlist_support_resistance.pdf
+```
+
+The command reads the saved `matches.csv` and `levels.csv`, verifies their checksums and the original
+cached price revision, and uses the saved cutoff and price basis. Every matching level gets a labeled
+dotted line. The PDF opens each category with a divider and fits up to four charts per landscape page.
+Individual PNGs and the page manifest are stored under `chart_reports/` in the saved run folder.
+
+Use `--name near_support_resistance_zones` on `screen run` or `screen explain` to find price bands.
+The [zone configuration](config/screens/near_support_resistance_zones.toml) defaults to a 5% maximum
+band width and a 10% maximum distance from the nearer edge. At least two separate visits and one
+major reversal are required. Retests need a 3% or one pre-touch ATR closing move, whichever is larger.
+Visits must be at least five sessions apart and have a close on the rebound or rejection side of the
+combined band between them. Overlapping hypotheses that share a visit prefer more visits, then the
+latest visit, then a narrower band. Two consecutive closes beyond the far edge by more than half
+their own ATR break a band. The wider bounds of an updated zone apply once the additional visit is
+confirmed. The output records width, dates, break status, and the individual visits in `zones.csv`.
+`screen chart` accepts these runs and draws the matched bands and their visits with the same PDF layout.
+
 ## Event studies and portfolio backtests
 
 Use cached prices with saved TOML rules. Every run reports the dates
@@ -336,3 +418,13 @@ or trade. See [backtesting commands and configuration](docs/backtesting.md).
 uv run market-analysis study run --name btc_rsi_below_18
 uv run market-analysis backtest run --name early_uptrend_ma_pullback
 ```
+
+## Price-led discovery
+
+Start with the offline US large-cap pilot, then open the local report and review its frozen research queue.
+
+```sh
+market-analysis discovery scan --scope us_large_cap --as-of "$(date -u +%FT%TZ)"
+```
+
+See [price-led discovery](docs/discovery.md) for the full-cache workflow, studies, and reviewed plan publication.

@@ -20,7 +20,6 @@ def find_config(explicit=None):
             candidates.extend([
                 parent / "config/sources.toml",
                 parent / "asset_analytics_system/config/sources.toml",
-                parent / "python_scripts/config/sources.toml",
             ])
         path = next((p for p in candidates if p.is_file()), None)
         if path is None:

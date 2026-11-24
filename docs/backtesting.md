@@ -67,7 +67,13 @@ in this release). For calendar days choose `exact`, `next_session`, or
 and records unavailable prices, gaps, and unfinished outcomes per horizon.
 `reference` accepts `signal_close` or `next_eligible_open`. The latter measures
 from the first scheduled open strictly after signal availability, with endpoints
-anchored to that open session. Event measurements do not model position size or
+anchored to that open session. Set `endpoint = "open"` for open-to-open returns.
+With a one-session horizon the exit is the open after the entry session.
+Price excursions include the exit open and end before that session's intraday range.
+For an opening-price benchmark, `reference = "next_session_open"` uses the
+next session by date even when its open coincides with the signal close.
+Use `next_eligible_open` to require an opening strictly after signal availability.
+The default endpoint is the close. Event measurements do not model position size or
 execution costs. Optional `cooldown` suppresses additional signals within a
 specified number of sessions.
 

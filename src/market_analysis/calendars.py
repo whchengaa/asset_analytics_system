@@ -1,8 +1,12 @@
 """Completed daily sessions, weekly bars and US extended-hours windows."""
 from __future__ import annotations
 
+from threading import Lock
+
 import pandas as pd
 from .constants import MARKETS
+
+_CALENDAR_FACTORY_LOCK = Lock()
 
 
 def utc_timestamp(value=None):
@@ -21,6 +25,7 @@ class MarketClock:
         self.start = pd.Timestamp(history_start).normalize() - pd.Timedelta(days=15)
         self.end = self.now.tz_localize(None).normalize() + pd.Timedelta(days=14)
         self._schedules = {}
+        self._earliest_calendar_dates = {}
         self._completed_weeks = {}
 
     def schedule(self, market, start=None, end=None):
@@ -41,7 +46,11 @@ class MarketClock:
             # the same holiday/session-close schedule; use XSHG for Shenzhen then.
             if name == "XSHE" and name not in xcals.get_calendar_names():
                 name = "XSHG"
-            cal = xcals.get_calendar(name, start=lower, end=upper)
+            # Calendar construction uses shared holiday state. In particular,
+            # building XKRX in parallel can misalign the dates and session closes.
+            with _CALENDAR_FACTORY_LOCK:
+                cal = xcals.get_calendar(name, start=lower, end=upper)
+            self._earliest_calendar_dates[market] = cal.bound_min()
             schedule = cal.schedule.copy()
             schedule.index = pd.DatetimeIndex(schedule.index).tz_localize(None).normalize()
             if "close" not in schedule:
@@ -49,6 +58,14 @@ class MarketClock:
             schedule["close"] = pd.to_datetime(schedule["close"], utc=True)
             self._schedules[market] = (lower, upper, schedule)
         return self._schedules[market][2]
+
+    def session_coverage_start(self, market, start):
+        if market in {"CRYPTO", "FX"}:
+            return start
+        if market not in self._earliest_calendar_dates:
+            self.schedule(market)
+        earliest = self._earliest_calendar_dates.get(market)
+        return start if earliest is None else max(start, earliest)
 
     def latest_completed(self, market):
         schedule = self.schedule(market)

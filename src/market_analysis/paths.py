@@ -10,7 +10,7 @@ def _project_dir():
     if (source / "config/report.toml").exists():
         return source
     for candidate in (Path.cwd(), *Path.cwd().parents):
-        for home in (candidate, candidate / "asset_analytics_system", candidate / "python_scripts"):
+        for home in (candidate, candidate / "asset_analytics_system"):
             if (home / "config/report.toml").is_file() and (
                 (home / "pyproject.toml").is_file() or (home / "data").is_dir()
             ):

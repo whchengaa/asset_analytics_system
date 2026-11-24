@@ -102,31 +102,38 @@ def validate_item(row, item):
     return item
 
 
-def queue_jobs(selection, registry, cache, settings, now, action, config, *, fill_missing_history=False):
+def queue_jobs(
+    selection, registry, cache, settings, now, action, config, *, fill_missing_history=False,
+    retry_symbols=(),
+):
     clock = MarketClock(now, settings.history_start(now), settings.close_delay_minutes)
     buckets, pending, skipped = defaultdict(list), [], []
+    retry_symbols = set(retry_symbols)
     for row in selection:
         symbol = row["symbol"]
         state = registry.get(symbol, {})
-        try:
-            item = cached_instrument(symbol, cache)
-            frame, meta = cache.load(item) if item else (None, {})
-        except (OSError, KeyError, ValueError):
-            if not fill_missing_history:
-                raise
-            item, frame, meta = None, None, {}
-        latest = clock.latest_completed(item.market) if item else None
-        requested = pd.Timestamp(meta.get("history_checked_start", "2100-01-01"))
-        needs_backfill = frame is None or requested > settings.history_start(now)
-        if action == "update" and needs_backfill and not fill_missing_history:
-            pending.append(symbol)
-            continue
-        if action == "backfill" and not needs_backfill:
-            continue
-        if action == "update" and not needs_backfill and frame.index.max() >= latest:
-            continue
+        if not settings.maximum_history:
+            try:
+                item = cached_instrument(symbol, cache)
+                frame, meta = cache.load(item) if item else (None, {})
+            except (OSError, KeyError, ValueError):
+                if not fill_missing_history:
+                    raise
+                item, frame, meta = None, None, {}
+            latest = clock.latest_completed(item.market) if item else None
+            requested = pd.Timestamp(meta.get("history_checked_start", "2100-01-01"))
+            needs_backfill = frame is None or (
+                requested > settings.history_start(now) and not meta.get("maximum_history_checked_at")
+            )
+            if action == "update" and needs_backfill and not fill_missing_history:
+                pending.append(symbol)
+                continue
+            if action == "backfill" and not needs_backfill:
+                continue
+            if action == "update" and not needs_backfill and frame.index.max() >= latest:
+                continue
         cooldown = state.get("retry_after")
-        if cooldown and utc_timestamp(cooldown) > now:
+        if symbol not in retry_symbols and cooldown and utc_timestamp(cooldown) > now:
             skipped.append(symbol)
             continue
         buckets[(0 if row["explicit"] else 1, row["market"])].append(row)
@@ -226,13 +233,17 @@ def run_ingestion(
     fill_missing_history=False,
     guard=None,
     pause_on_stale=True,
+    maximum_history=False,
+    retry_symbols=(),
 ):
-    root = Path(root)
+    root = Path(root).resolve()
     now = utc_timestamp(as_of)
     settings = report_config(config, root, now)
+    if maximum_history:
+        settings = replace(settings, maximum_history=True, prefetch_history_for_metadata=False)
     cache = CacheStore(settings)
     guard = guard or NetworkGuard(config.rate_limit, root / "data/ingestion")
-    registry_path = root / "data/universe/registry/latest.json"
+    registry_path = config.registry_path(root)
     run_id = utc_timestamp().strftime("%Y%m%dT%H%M%S%fZ")
     folder = root / "output/research/market_coverage" / run_id
     checkpoint = root / "data/ingestion" / (run_id + ".json")
@@ -247,6 +258,8 @@ def run_ingestion(
         results=[],
         stop_reason="complete",
     )
+    if maximum_history:
+        result["history_period"] = "max"
     if limit is not None and (type(limit) is not int or limit < 1):
         raise ValueError("limit must be a positive integer")
     cap = config.download.max_backfill_symbols_per_run if action == "backfill" else float("inf")
@@ -256,6 +269,7 @@ def run_ingestion(
     registry_loaded = False
     queue = []
     payload = None
+    attempted_symbols = set()
     consecutive_metadata_failures = 0
 
     def persist(*, boundary=False):
@@ -288,15 +302,22 @@ def run_ingestion(
             registry_loaded = True
             selected = {r["symbol"] for r in payload["selection"]}
             for symbol, record in registry.items():
-                record["selected"] = symbol in selected
+                if not maximum_history or symbol in selected:
+                    record["selected"] = symbol in selected
             for row in payload["selection"]:
                 saved = registry.setdefault(row["symbol"], {"first_seen_at": now.isoformat()})
-                saved.update(**row, selected=True, last_seen_at=now.isoformat())
+                listing = {
+                    key: value for key, value in row.items()
+                    if key not in {"cached", "first_date", "last_date", "validation"}
+                }
+                saved.setdefault("validation", "candidate")
+                saved.update(**listing, selected=True, last_seen_at=now.isoformat())
             excluded_attempts = set(skip_symbols)
             candidates = [row for row in payload["selection"] if row["symbol"] not in excluded_attempts]
             queue, pending, skipped = queue_jobs(
                 candidates,
                 registry, cache, settings, now, action, config, fill_missing_history=fill_missing_history,
+                retry_symbols=retry_symbols,
             )
             result.update(
                 selected=len(selected),
@@ -333,6 +354,7 @@ def run_ingestion(
                 items = []
                 def mark_started(row):
                     symbol = row["symbol"]
+                    attempted_symbols.add(symbol)
                     record = registry[symbol]
                     record["last_attempt_at"] = now.isoformat()
                     record["validation"] = "candidate"
@@ -376,13 +398,16 @@ def run_ingestion(
                     for item in items:
                         symbol = item.symbol
                         record = registry[symbol]
-                        if paused and symbol not in report.frames:
+                        if paused and (maximum_history or symbol not in report.frames):
                             continue
                         if paused:
                             report._finish_record(item)
                         status = report.records[symbol]
                         record.update(status=status["Status"], notes=status["Notes"])
-                        if status["Status"] == "fresh":
+                        saved_maximum = maximum_history and (
+                            report.metadata.get(symbol, {}).get("maximum_history_checked_at") == now.isoformat()
+                        )
+                        if status["Status"] == "fresh" or saved_maximum:
                             frame = report.frames[symbol]
                             record.update(
                                 first_date=str(frame.index.min().date()),
@@ -392,6 +417,8 @@ def run_ingestion(
                                 last_success_at=now.isoformat(),
                                 error=None,
                             )
+                            if saved_maximum:
+                                record["maximum_history_checked_at"] = now.isoformat()
                         else:
                             record.update(
                                 error=status["Notes"] or "Prices not current",
@@ -427,7 +454,19 @@ def run_ingestion(
         if consolidate:
             from .assets import consolidate_assets, audit_assets
 
-            result["asset_consolidation"] = consolidate_assets(root)
-            result["asset_audit"] = audit_assets(root)
+            paths = None
+            if config.registry_name != "latest":
+                # A named universe owns its price checkpoint, not every archived report.
+                # Checked histories are also verified by CacheStore before skipping them.
+                yahoo = settings.cache_dir / "yahoo"
+                paths = []
+                for symbol in sorted(attempted_symbols):
+                    paths.extend(cache.paths(symbol))
+                    paths.append(yahoo / "instrument_metadata" / f"{symbol}.json")
+                    paths.extend((yahoo / "quarantine" / symbol).rglob("*"))
+                paths = [p for p in paths if p.is_file() or p.is_symlink()]
+                result["asset_audit_scope"] = "attempted_symbol_caches"
+            result["asset_consolidation"] = consolidate_assets(root, paths=paths)
+            result["asset_audit"] = audit_assets(root, paths=paths)
             atomic_json(folder / "run.json", result)
     return result

@@ -54,6 +54,8 @@ def load_watchlist(path: str | Path) -> list[Instrument]:
         suffix = {"HK": ".HK", "SH": ".SS", "SZ": ".SZ"}.get(market)
         if suffix and not symbol.endswith(suffix):
             raise ValueError(f"{symbol}: market {market} requires Yahoo suffix {suffix}.")
+        if market == "TW" and not symbol.endswith((".TW", ".TWO")):
+            raise ValueError(f"{symbol}: market TW requires Yahoo suffix .TW or .TWO.")
         if symbol in seen:
             raise ValueError(f"Duplicate symbol: {symbol}")
         if not row["currency"].strip():
@@ -127,6 +129,8 @@ def instrument_from_yahoo(symbol, category, info):
         market = "SH"
     elif exchange in {"SHZ", "SZSE"} or (symbol.endswith(".SZ") and timezone == "Asia/Shanghai"):
         market = "SZ"
+    elif exchange in {"TAI", "TWO"} or (symbol.endswith((".TW", ".TWO")) and timezone == "Asia/Taipei"):
+        market = "TW"
     elif exchange in {"JPX", "TYO"} or (symbol.endswith(".T") and timezone == "Asia/Tokyo"):
         market = "JP"
     elif exchange in {"KSC", "KOE"} or (symbol.endswith((".KS", ".KQ")) and timezone == "Asia/Seoul"):

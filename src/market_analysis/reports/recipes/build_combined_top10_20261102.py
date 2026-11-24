@@ -15,7 +15,6 @@ def main():
     import hashlib
     import html
     import json
-    import os
     from reportlab.pdfgen import canvas
     from reportlab.pdfbase import pdfmetrics
     from reportlab.pdfbase.ttfonts import TTFont
@@ -471,6 +470,8 @@ def main():
         return f"{float(v):,.2f}x" if v else "n.a."
 
     def main():
+        from market_analysis.reports.trade_charts import THEME_VERSION, make_charts
+
         WORK.mkdir(parents=True, exist_ok=True)
         (WORK / "charts").mkdir(exist_ok=True)
         source, ranked, snapshots, sensitivity = load_data()
@@ -479,13 +480,9 @@ def main():
         theme_marker = CHART_ROOT.parent / "theme_version.txt"
         if (
             not theme_marker.exists()
-            or theme_marker.read_text() != "market-analysis-v1"
+            or theme_marker.read_text() != THEME_VERSION
             or not all((CHART_ROOT / f"{p['old_rank']:02d}_{p['symbol']}.pdf").exists() for p in picks)
         ):
-            # Preserve the source layout, using the user's dark chart reference.
-            env = dict(os.environ, MPLCONFIGDIR=str(WORK / "mplcache"))
-            from market_analysis.reports.trade_charts import make_charts
-
             make_charts(CHART_ROOT.parent, symbols=[p["symbol"] for p in picks])
         for p in picks:
             src = CHART_ROOT / f"{p['old_rank']:02d}_{p['symbol']}.pdf"

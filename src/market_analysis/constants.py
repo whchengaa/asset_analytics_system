@@ -52,6 +52,7 @@ MARKETS = {
     "HK": ("XHKG", "Asia/Hong_Kong"),
     "SH": ("XSHG", "Asia/Shanghai"),
     "SZ": ("XSHE", "Asia/Shanghai"),
+    "TW": ("XTAI", "Asia/Taipei"),
     "JP": ("XTKS", "Asia/Tokyo"),
     "KR": ("XKRX", "Asia/Seoul"),
     "FR": ("XPAR", "Europe/Paris"),

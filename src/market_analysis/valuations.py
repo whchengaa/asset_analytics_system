@@ -65,7 +65,9 @@ def yahoo_valuation(yf, symbol, session=None):
     market_cap = positive_number(info.get("marketCap"))
     quote_unit = info.get("currency")
     quote_currency = cap_currency(quote_unit)
-    values.update(market_cap=market_cap, market_cap_currency=quote_currency)
+    values.update(market_cap=market_cap, market_cap_currency=quote_currency,
+                  regular_market_time=positive_number(info.get("regularMarketTime")),
+                  regular_market_price=positive_number(info.get("regularMarketPrice")))
     try:
         estimates = ticker.get_revenue_estimate()
         revenue = positive_number(estimates.loc["+1y", "avg"])

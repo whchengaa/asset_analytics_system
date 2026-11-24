@@ -15,7 +15,10 @@ async function readPost(tab, record) {
   const postSelector = `shreddit-post[id="t3_${id}"]`;
   const post = tab.playwright.locator(postSelector);
   if (await post.count() !== 1) return null;
-  const bodySelector = `#t3_${id}-post-rtjson-content`;
+  // Reddit may render a referenced post and the current post with duplicate
+  // rtjson IDs in the same detail view. Scope the source body to its canonical
+  // text-body wrapper so strict locators read the current post, not the quote.
+  const bodySelector = `shreddit-post-text-body #t3_${id}-post-rtjson-content`;
   const bodyNode = tab.playwright.locator(bodySelector);
   const fallbackBody = tab.playwright.locator(`${postSelector} [slot="text-body"]`);
   const body = (await bodyNode.count())

@@ -60,7 +60,7 @@ def explain(location, record_id):
 def compare(locations):
     results = [load_run(location) for location in locations]
     relevant = ("start", "end", "outcome_end", "horizons", "horizon_unit", "outcome", "yield_multiplier",
-                "endpoint_policy", "reference", "price_basis", "base_currency", "benchmark", "capital",
+                "endpoint_policy", "reference", "endpoint", "price_basis", "base_currency", "benchmark", "capital",
                 "allocation", "allocation_mode", "max_positions", "commission_bps", "slippage_bps",
                 "fx_max_age_days", "close_delay_minutes")
     _, baseline = results[0]

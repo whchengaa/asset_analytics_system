@@ -23,7 +23,7 @@ from market_analysis.config import ReportConfig
 from market_analysis.engine import MarketReport
 from market_analysis.ingestion import run_ingestion, validate_item
 from market_analysis.instruments import Instrument
-from market_analysis.listing_sources import parse_us, parse_hk, load_listings, classify_us
+from market_analysis.listing_sources import parse_us, parse_hk, parse_sse, load_listings, classify_us
 from market_analysis.network import NetworkGuard, DownloadPaused, RequestBudgetExceeded, guarded_session
 from market_analysis.provider import YahooProvider
 from market_analysis.prices import normalise_daily
@@ -190,6 +190,35 @@ class UniverseTests(unittest.TestCase):
             path.write_text(invalid)
             with self.assertRaises(ValueError):
                 load_universe_config(path)
+
+    def test_named_backfill_preserves_the_default_registry_and_audits_its_cache(self):
+        default_registry = self.root / "data/universe/registry/latest.json"
+        atomic_json(default_registry, {"records": {"AAPL": {"selected": True}}})
+        atomic_json(self.root / "migration/assets.json", {"records": {
+            "output/old/charts/AAPL.png": {
+                "target": "charts/objects/old.png", "kind": "chart", "bytes": 1, "sha256": "old",
+            },
+        }})
+        config = self.config()
+        config.registry_name = "separate"
+        result = run_ingestion(config, "backfill", root=self.root, provider_factory=FakeProvider,
+                               as_of="2026-06-01T21:05:00Z", progress=None)
+        self.assertTrue(json.loads(default_registry.read_text())["records"]["AAPL"]["selected"])
+        registry = json.loads(config.registry_path(self.root).read_text())["records"]
+        self.assertEqual(set(registry), {"AAA-USD", "BBB-USD", "CCC-USD"})
+        self.assertEqual(result["asset_audit"]["errors"], [])
+        self.assertGreaterEqual(result["asset_audit"]["checked_objects"], 2)
+
+    def test_shanghai_b_share_directory_excludes_delisted_rows_and_rejects_truncation(self):
+        active = {"STOCK_TYPE": "2", "LIST_DATE": "19961122", "DELIST_DATE": "-", "A_STOCK_CODE": "600054",
+                  "B_STOCK_CODE": "900942", "SEC_NAME_CN": "黄山Ｂ股"}
+        response = {"pageHelp": {"total": 2, "pageCount": 1, "pageNo": 1},
+                    "result": [active, {**active, "B_STOCK_CODE": "900999", "DELIST_DATE": "20260303"}]}
+        rows = parse_sse(json.dumps(response).encode(), "sse_main_b")
+        self.assertEqual([(r["symbol"], r["currency"]) for r in rows], [("900942.SS", "USD")])
+        response["pageHelp"]["total"] = 3
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            parse_sse(json.dumps(response).encode(), "sse_main_b")
 
     def test_us_directory_filters_and_keeps_share_class_mapping(self):
         content = b"ACT Symbol|Security Name|Exchange|CQS Symbol|ETF|Round Lot Size|Test Issue|NASDAQ Symbol\nBRK.B|Berkshire Common Stock|N|BRK.B|N|100|N|BRK.B\nTEST|Test Common Stock|N|TEST|N|100|Y|TEST\nFUND|Fund ETF|P|FUND|Y|100|N|FUND\nWARR|Example Warrants|N|WARR|N|100|N|WARR\nFile Creation Time: today|||||||\n"

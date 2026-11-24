@@ -1,0 +1,72 @@
+# Shanghai and Shenzhen listed stocks and CDRs. Request pacing mirrors universe.toml.
+# The registry is specific to this profile. Prices, valuations and Yahoo pacing are shared.
+schema_version = 1
+registry_name = "shanghai_shenzhen"
+
+[history]
+years = 10
+interval = "1d"
+overlap_days = 14
+close_delay_minutes = 60
+
+[discovery]
+refresh_hours = 24.0
+allow_stale_sources = false
+
+[download]
+workers = 16
+batch_size = 10
+max_backfill_symbols_per_run = 200
+# Per-symbol checkpoints remain durable; full asset checks follow each bounded run.
+# This is a checkpoint limit, not a listing limit. Process every eligible symbol:
+# market-analysis prices backfill --until-done --config config/universe_shanghai_shenzhen.toml
+max_attempts = 3
+timeout_seconds = 20.0
+retry_backoff_seconds = 5.0
+failed_symbol_cooldown_hours = 24.0
+# Retain original responses and rejected rows with reasons; cache only valid rows.
+quarantine_invalid_rows = true
+
+[rate_limit]
+# Request spacing used in the November 14 full-universe run.
+# Applied to actual HTTP sends, including authentication/retries/redirects.
+min_request_interval_seconds = 0.125
+request_jitter_seconds = 0.125
+max_requests_per_run = 500
+stop_on_rate_limit = true
+# Use a fixed local cooldown. Yahoo's longer Retry-After still takes precedence.
+cooldown_minutes = 10.0
+max_cooldown_minutes = 10.0
+
+[calibration]
+# No calibration is performed by backfill/update. Explicit command + opt-in only.
+enabled = false
+worker_candidates = [1, 2, 3]
+sample_symbols = 10
+repeats = 2
+max_requests = 150
+minimum_throughput_gain_percent = 10.0
+
+[selection]
+# Additions are Yahoo-validated; exclusions always win across all groups.
+include_symbols = []
+exclude_symbols = []
+
+[groups.sh_equities]
+enabled = true
+market = "SH"
+asset_type = "equity"
+mode = "all_listed"
+
+[groups.sz_equities]
+enabled = true
+market = "SZ"
+asset_type = "equity"
+mode = "all_listed"
+
+[groups.market_cap_fx]
+enabled = true
+market = "FX"
+asset_type = "fx"
+mode = "list"
+symbols = ["CNY=X", "USDHKD=X"]

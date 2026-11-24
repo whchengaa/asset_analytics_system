@@ -18,7 +18,7 @@ def network_job(method):
 
 
 class YahooProvider:
-    def __init__(self, config, guard=None):
+    def __init__(self, config, guard=None, *, internal_cache_dir=None):
         self.config = config
         self._prefetched_history = {}
         self._force_fresh_history = set()
@@ -33,7 +33,7 @@ class YahooProvider:
         policy = load_universe_config(policy_path).rate_limit if policy_path.exists() else None
         self.guard = guard or NetworkGuard(policy)
         self.session = guarded_session(self.guard)
-        location = config.cache_dir / "yfinance_internal"
+        location = internal_cache_dir or config.cache_dir / "yfinance_internal"
         location.mkdir(parents=True, exist_ok=True)
         yf.set_tz_cache_location(str(location))
 
@@ -101,13 +101,15 @@ class YahooProvider:
 
     def configure_listing_timezones(self, rows):
         """Use only matching official listing records, never explicit guesses."""
+        from .listing_sources import SOURCES
+
         self.listing_timezones = {
             row["symbol"]: MARKETS[row["market"]][1]
             for row in rows
-            if row["market"] in {"US", "HK"}
+            if row["market"] in SOURCES
             and any(record.get("symbol") == row["symbol"]
                     and record.get("market") == row["market"]
-                    and record.get("source") in {"nasdaq", "other", "hkex"}
+                    and record.get("source") in SOURCES[row["market"]]
                     for record in row.get("source_records", []))
         }
 
@@ -181,6 +183,10 @@ class YahooProvider:
             actions=False,
             ignore_tz=False,
         )
+
+    def fetch_max_daily(self, symbols):
+        """Request the complete daily history published by Yahoo."""
+        return self._download(symbols, period="max", interval="1d", actions=True, ignore_tz=True)
 
     @network_job
     def _download(self, symbols, **kwargs):

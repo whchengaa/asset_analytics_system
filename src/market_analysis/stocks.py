@@ -57,13 +57,14 @@ def _selection(registry):
     return rows, items
 
 
-def update_stocks(config, *, root=PROJECT_DIR, provider_factory=YahooProvider, progress=print):
+def update_stocks(config, *, root=PROJECT_DIR, provider_factory=YahooProvider, progress=print,
+                  refresh_stock_prices=True):
     root = Path(root).resolve()
     now = utc_timestamp()
     folder = root / "output/research/market_coverage" / (now.strftime("%Y%m%dT%H%M%S%fZ") + "_stocks")
     settings = report_config(config, root, now)
     guard = NetworkGuard(config.rate_limit, root / "data/ingestion")
-    registry_path = root / "data/universe/registry/latest.json"
+    registry_path = config.registry_path(root)
     if not registry_path.exists():
         raise ValueError("No saved universe registry. Run the configured prices backfill first.")
     registry = json.loads(registry_path.read_text())
@@ -76,10 +77,14 @@ def update_stocks(config, *, root=PROJECT_DIR, provider_factory=YahooProvider, p
         with guard.job():
             if json.loads(registry_path.read_text()) != registry:
                 raise DownloadPaused("The saved universe changed before the refresh started. Rerun stocks update.")
-            price_symbols = {item.symbol for item in items}
+            price_symbols = {item.symbol for item in items} if refresh_stock_prices else set()
             currencies = {item.currency for item in items}
             if any(item.market == "HK" for item in items):
                 currencies.update(("HKD", "CNY"))
+            if any(item.market in {"SH", "SZ"} for item in items):
+                currencies.add("CNY")
+            if any(item.market == "SZ" for item in items):
+                currencies.add("HKD")
             fx_symbols = {USD_FX_SYMBOLS[currency] for currency in currencies & USD_FX_SYMBOLS.keys()}
             selected = {row["symbol"] for row in rows}
             for symbol in sorted(fx_symbols - selected):
@@ -126,6 +131,7 @@ def update_stocks(config, *, root=PROJECT_DIR, provider_factory=YahooProvider, p
     atomic_csv(table, folder / "coverage.csv", index=False)
     report = {
         "started_at": now.isoformat(), "finished_at": finished.isoformat(), "output": str(folder),
+        "registry": str(registry_path),
         "stocks": len(items), "valuation_symbols_checked": len(snapshots), "stop_detail": stop,
         "valuation_symbols_refreshed": int(pd.to_datetime(table["Snapshot (UTC)"], utc=True, format="ISO8601",
                                                           errors="coerce").ge(now).sum()),

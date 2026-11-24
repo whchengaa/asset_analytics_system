@@ -127,7 +127,7 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(config.export_timeframes, ("daily",))
         self.assertEqual(config.chart_type, "candlestick")
         self.assertEqual(config.volume_ma_window, 50)
-        self.assertFalse(config.show_bollinger)
+        self.assertTrue(config.show_bollinger)
 
     def test_category_order_is_shared_stable_and_independent_of_market(self):
         items = [
@@ -162,7 +162,7 @@ class ReportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "output_mode"):
             ReportConfig(output_mode="typo")
 
-    def test_bollinger_bands_are_opt_in_for_calculations_and_charts(self):
+    def test_bollinger_setting_controls_calculations_and_charts(self):
         from market_analysis.charts import plotting
 
         plt = plotting()

@@ -38,7 +38,7 @@ def build_parser():
     report.add_argument("--no-pdf", action="store_true", default=None)
     report.add_argument("--png", action="store_true", default=None)
     report.add_argument("--html", action="store_true", default=None)
-    report.add_argument("--bollinger", action="store_true", default=None)
+    report.add_argument("--bollinger", action=argparse.BooleanOptionalAction, help="Show Bollinger Bands (on by default)")
     valuation = report.add_mutually_exclusive_group()
     valuation.add_argument("--skip-valuations", action="store_true")
     valuation.add_argument("--cached-valuations", action="store_true")
@@ -93,6 +93,9 @@ def build_parser():
     from .backtesting.cli import add_commands as add_backtesting_commands
 
     add_backtesting_commands(commands)
+    from .discovery.cli import add_commands as add_discovery_commands
+
+    add_discovery_commands(commands)
     return parser
 
 
@@ -110,6 +113,10 @@ def main(argv=None):
         finally:
             sys.argv = before
     args = build_parser().parse_args(argv)
+    if args.command == "discovery":
+        from .discovery.cli import run
+
+        return run(args)
     if args.command in {"study", "backtest", "experiments"}:
         from .backtesting.cli import run
 
@@ -138,7 +145,7 @@ def main(argv=None):
                 from .calendars import utc_timestamp
                 now = utc_timestamp()
                 settings = report_config(config, PROJECT_DIR, now)
-                registry_path = PROJECT_DIR / "data/universe/registry/latest.json"
+                registry_path = config.registry_path(PROJECT_DIR)
                 registry = json.loads(registry_path.read_text()).get("records", {}) if registry_path.exists() else {}
                 cache = CacheStore(settings)
                 for action in ("backfill", "update"):

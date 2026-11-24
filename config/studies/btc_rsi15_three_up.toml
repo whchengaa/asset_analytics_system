@@ -1,0 +1,20 @@
+name = "btc_rsi15_three_up"
+symbols = ["BTC-USD"]
+start = "2014-09-17"
+end = "2026-11-22"
+reference = "next_session_open"
+endpoint = "open"
+horizons = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+horizon_unit = "sessions"
+close_delay_minutes = 0
+price_basis = "adjusted"
+chart_before = 25
+chart_after = 2
+chart_indicators = ["daily.sma_10", "daily.sma_20", "daily.sma_50", "daily.sma_150", "daily.sma_200"]
+event_label = "RSI14 below 15, then three higher closes"
+
+[event]
+all = [
+    {lag = {sessions = 3, rule = {metric = "daily.rsi_14", op = "<", value = 15}}},
+    {metric = "daily.up_days_3", op = "==", value = 1},
+]

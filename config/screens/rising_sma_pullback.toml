@@ -1,0 +1,17 @@
+name = "rising_sma_pullback"
+markets = ["US", "HK", "SH", "SZ"]
+asset_types = ["stock"]
+
+[filter]
+all = [
+  { metric = "daily.sma_10_change_1", op = ">", value = 0 },
+  { metric = "daily.sma_20_change_1", op = ">", value = 0 },
+  { metric = "daily.close", op = ">", other_metric = "daily.sma_20" },
+  { metric = { divide = ["daily.close", "daily.sma_10"] }, between = [0.97, 1.03] },
+  { metric = "daily.green_candles_20", op = ">=", value = 12 },
+  { metric = "fundamental.market_cap_usd", op = ">", value = 500_000_000 },
+]
+
+[rank]
+metric = "fundamental.market_cap_usd"
+descending = true

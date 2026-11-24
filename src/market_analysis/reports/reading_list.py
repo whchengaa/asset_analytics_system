@@ -82,22 +82,22 @@ def card(entry: dict, style: dict, *, external: bool = False):
     width = WIDTH - GUTTER
     link = quoteattr(entry["url"])
     title = f'<link href={link} color="#173249">{rich_text(entry["title"])}</link>'
-    blocks = [(paragraph(title, style["item_title"], width, raw=True), 4)]
+    blocks = [(paragraph(title, style["item_title"], width, raw=True), 3)]
     meta = f'{entry["author"]} | {entry["date"]} | {entry["type"]}'
-    blocks.append((paragraph(meta, style["meta"], width), 6))
+    blocks.append((paragraph(meta, style["meta"], width), 4))
     if entry.get("topic"):
         blocks.append((paragraph(entry["topic"], style["meta"], width), 6))
     chinese = entry.get("language") == "zh"
     facts_label = "數字與報導：" if chinese else "Reported data: "
     why_label = "閱讀價值：" if chinese else "Why it matters: "
     evidence_label = "證據界線：" if chinese else "Evidence limits: "
-    blocks.append((paragraph(f"<b>{facts_label}</b>{entry['facts']}", style["body"], width), 5))
-    blocks.append((paragraph(f"<b>{why_label}</b>{entry['why']}", style["body"], width), 5))
+    blocks.append((paragraph(f"<b>{facts_label}</b>{entry['facts']}", style["body"], width), 4))
+    blocks.append((paragraph(f"<b>{why_label}</b>{entry['why']}", style["body"], width), 4))
     if not external:
-        blocks.append((paragraph(f"<b>{evidence_label}</b>{entry['status']}", style["status"], width), 6))
+        blocks.append((paragraph(f"<b>{evidence_label}</b>{entry['status']}", style["status"], width), 5))
     url = f'<link href={link} color="#087E8B">{escape(entry["url"])}</link>'
     blocks.append((paragraph(url, style["url"], width, raw=True), 0))
-    height = sum(p[1] + gap for p, gap in blocks) + 21
+    height = sum(p[1] + gap for p, gap in blocks) + 17
     return {"entry": entry, "blocks": blocks, "height": height, "external": external}
 
 
@@ -175,7 +175,8 @@ def render(source: Path, output: Path, font_dir: Path) -> dict:
             c.setFont("ReadingBold", 8)
             c.setFillColor(TEAL)
             label = "EXTERNAL PRIORITY" if page["section"] == "external" else "REPOSITORY PRIORITY"
-            c.drawString(LEFT, y - 8, f"{label}  {start:02d}-{end:02d}")
+            ranks = f"{start:02d}" if start == end else f"{start:02d}-{end:02d}"
+            c.drawString(LEFT, y - 8, f"{label}  {ranks}")
             y -= 20
         for item in page["cards"]:
             start_y = y
@@ -192,7 +193,7 @@ def render(source: Path, output: Path, font_dir: Path) -> dict:
             y = start_y - item["height"]
             c.setStrokeColor(RULE)
             c.setLineWidth(0.5)
-            c.line(LEFT, y + 11, PAGE_W - RIGHT, y + 11)
+            c.line(LEFT, y + 9, PAGE_W - RIGHT, y + 9)
         if page.get("methods"):
             if page["cards"]:
                 y -= 9
@@ -208,7 +209,7 @@ def render(source: Path, output: Path, font_dir: Path) -> dict:
         c.line(LEFT, 32, PAGE_W - RIGHT, 32)
         c.setFillColor(MUTED)
         c.setFont("Reading", 7.3)
-        c.drawString(LEFT, 20, "8-14 NOV 2026  |  Original URLs linked in every reading")
+        c.drawString(LEFT, 20, data.get("footer", "Original URLs linked in every reading"))
         c.drawRightString(PAGE_W - RIGHT, 20, f"{page_number} / {len(pages)}")
         c.showPage()
     c.save()

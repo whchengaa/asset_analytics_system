@@ -1,0 +1,192 @@
+version = "2"
+close_delay_minutes = 60
+profile_refresh_days = 90
+cap_dated_quote_match_relative = 0.001
+history_sessions = 1600
+batch_size = 128
+workers = 6
+coverage = 0.80
+min_issuers = 5
+relative_volume = 2.0
+divergence_deviations = 2.0
+divergence_baseline = 60
+minimum_peer_move = 0.0025
+peer_move_sensitivity = [0.001, 0.0025, 0.005]
+cluster_sessions = 5
+cluster_min_issuers = 3
+correlation_windows = [60, 126, 252]
+correlation_change = 0.30
+group_pearson = 0.60
+group_adjusted = 0.30
+group_min_issuers = 3
+pair_block = 96
+relationships_per_side = 5
+stock_windows = [1, 5, 21, 63, 126, 252]
+crypto_windows = [1, 7, 30, 90, 180, 365]
+breakout_windows = [20, 60]
+volume_window = 50
+atr_window = 14
+contraction_window = 10
+range_contraction = 0.80
+volume_contraction = 0.85
+pullback_atr = 1.5
+queue_per_horizon = 5
+queue_max_unique = 20
+queue_per_industry = 2
+stop_buffer_atr = 0.25
+chase_atr = 0.25
+min_reward_risk = 2.0
+cost_bps = [0, 10, 25, 50]
+screening_cost_bps = 25
+earnings_buffer_sessions = 5
+study_lookbacks = [1, 5, 10, 20]
+study_outcomes = [5, 21, 126, 252]
+study_folds = 3
+study_min_events = 30
+study_bootstrap = 999
+study_alpha = 0.05
+study_ridge = 1.0
+study_event_z = 1.0
+
+[benchmarks]
+US = "^GSPC"
+HK = "^HSI"
+KR = "^KS11"
+CRYPTO = "BTC-USD"
+
+[cap_bands]
+trillion_plus = 1000000000000
+upper_mega = 500000000000
+mega = 200000000000
+large = 50000000000
+upper_mid = 10000000000
+mid = 2000000000
+small = 500000000
+micro = 0
+
+[pilot_analysis_bands]
+"200B_plus" = 200000000000
+"50B_to_200B" = 50000000000
+"10B_to_50B" = 10000000000
+
+[classification]
+version = "yahoo-sector-industry-v1"
+
+[classification.sectors]
+"Basic Materials" = "Basic Materials"
+"Communication Services" = "Communication Services"
+"Consumer Cyclical" = "Consumer Cyclical"
+"Consumer Defensive" = "Consumer Defensive"
+"Energy" = "Energy"
+"Financial Services" = "Financial Services"
+"Healthcare" = "Healthcare"
+"Industrials" = "Industrials"
+"Real Estate" = "Real Estate"
+"Technology" = "Technology"
+"Utilities" = "Utilities"
+"Consumer Discretionary" = "Consumer Cyclical"
+"Consumer Staples" = "Consumer Defensive"
+"Finance" = "Financial Services"
+"Health Care" = "Healthcare"
+"Telecommunications" = "Communication Services"
+
+[classification.industries]
+
+[overrides."GOOG"]
+issuer = "Alphabet Inc."
+source = "https://www.sec.gov/edgar/browse/?CIK=1652044"
+available_at = "2026-11-16T00:00:00Z"
+
+[overrides."GOOGL"]
+issuer = "Alphabet Inc."
+source = "https://www.sec.gov/edgar/browse/?CIK=1652044"
+available_at = "2026-11-16T00:00:00Z"
+
+[overrides."QH"]
+issuer = "CIK:1781193"
+market_cap_state = "disputed"
+price_continuity = "disputed"
+reason = "The cache lacks the July 2026 conversion from ADSs to consolidated ordinary shares. The cached company cap cannot be reconciled to the new share basis."
+source = "https://www.sec.gov/Archives/edgar/data/1781193/000121390026078134/ea0297627-6k_quhuo.htm"
+available_at = "2026-11-16T10:25:00Z"
+
+[overrides."FIAT"]
+fund_structure = "inverse"
+exposure = "Coinbase short option-income strategy"
+exposure_asset_class = "Equity options"
+source = "https://yieldmaxetfs.com/our-etfs/FIAT/"
+available_at = "2026-11-16T11:35:00Z"
+
+[overrides."WNTR"]
+fund_structure = "inverse"
+exposure = "Strategy Inc. short option-income strategy"
+exposure_asset_class = "Equity options"
+source = "https://yieldmaxetfs.com/our-etfs/WNTR/"
+available_at = "2026-11-16T11:35:00Z"
+
+[overrides."AMDW"]
+fund_structure = "leveraged"
+exposure = "AMD 1.2× weekly equity return objective"
+exposure_asset_class = "Equity derivatives"
+source = "https://roundhillinvestments.com/etf/amdw/"
+available_at = "2026-11-16T11:35:00Z"
+
+[overrides."XSW"]
+fund_structure = "ordinary"
+exposure = "S&P Software & Services Select Industry Index"
+exposure_asset_class = "Equity"
+geography = "US"
+source = "https://www.ssga.com/us/en/intermediary/etfs/state-street-spdr-sp-software-services-etf-xsw"
+available_at = "2026-11-16T11:35:00Z"
+
+[[market_event_coverage]]
+kind = "options_expiry"
+market = "US"
+start = "2026-11-01"
+end = "2026-11-30"
+scope = "OCC monthly US equity, equity-index and cash-settled currency options"
+source = "https://infomemo.theocc.com/infomemos?number=57897"
+available_at = "2026-11-16T10:55:00Z"
+
+[[market_events]]
+kind = "options_expiry"
+market = "US"
+date = "2026-11-20"
+scope = "OCC standard monthly expiry"
+source = "https://infomemo.theocc.com/infomemos?number=57897"
+available_at = "2026-11-16T10:55:00Z"
+
+[[market_events]]
+kind = "index_rebalance"
+market = "US"
+date = "2026-11-11"
+scope = "MSCI November 2026 Equity Index Review announcement"
+phase = "announcement"
+source = "https://ir.msci.com/node/23051"
+available_at = "2026-11-16T10:55:00Z"
+
+[[market_events]]
+kind = "index_rebalance"
+market = "US"
+date = "2026-11-30"
+scope = "MSCI November 2026 Equity Index Review implementation at the close"
+phase = "implementation"
+source = "https://ir.msci.com/node/23051"
+available_at = "2026-11-16T10:55:00Z"
+
+[[market_event_coverage]]
+kind = "index_rebalance"
+market = "US"
+start = "2026-11-11"
+end = "2026-11-30"
+scope = "MSCI November 2026 Equity Index Review announcement and implementation only"
+source = "https://ir.msci.com/node/23051"
+available_at = "2026-11-16T10:55:00Z"
+
+[[market_events]]
+kind = "options_expiry"
+market = "US"
+dates = ["2026-11-09", "2026-11-10", "2026-11-12", "2026-11-13"]
+scope = "Cboe SPX and XSP Weekly index options only"
+source = "https://cdn.cboe.com/resources/options/Cboe2026OPTIONSCalendar.pdf"
+available_at = "2026-11-16T10:55:00Z"

@@ -60,7 +60,7 @@ def outcomes(history, settings, anchor_pos, horizon):
     safe_a = np.clip(anchor_pos, 0, len(index) - 1)
     safe_b = np.clip(end_pos, 0, len(index) - 1)
     starts = observed[reference_field].to_numpy()[safe_a]
-    ends = observed.Close.to_numpy()[safe_b]
+    ends = observed[raw.get("endpoint", "close").title()].to_numpy()[safe_b]
     missing = np.r_[0, np.cumsum(~index.isin(history.bars.index))]
     anchors = anchor_pos
     statuses = np.full(len(anchor_pos), "complete", dtype=object)
@@ -110,6 +110,7 @@ def panel_metrics(references):
 
 def run_study(dataset, settings):
     raw = settings.raw
+    exit_at_open = raw.get("endpoint") == "open"
     selected, screen_log = screens(dataset, settings)
     events, windows, summary, charts = [], [], [], []
     refs = temporal_refs(raw["event"])
@@ -130,9 +131,14 @@ def run_study(dataset, settings):
         for i in positions:
             if not kept or i - kept[-1] > raw["cooldown"]:
                 kept.append(i)
-        refs_pos = np.arange(len(index)) if raw["reference"] == "signal_close" else open_reference(
-            h.schedule, h.schedule.available
-        )
+        if raw["reference"] == "signal_close":
+            refs_pos = np.arange(len(index))
+        elif raw["reference"] == "next_session_open":
+            # Research benchmark. In continuous markets the next bar's open
+            # may share the closing boundary of the signal bar.
+            refs_pos = np.arange(len(index)) + 1
+        else:
+            refs_pos = open_reference(h.schedule, h.schedule.available)
         unit = result_unit(raw, h.item)
         evidence = {i: [] for i in kept}
         for n in raw["horizons"]:
@@ -155,14 +161,21 @@ def run_study(dataset, settings):
                     "reference": starts[i] if valid_reference else None,
                     "target_at": targets[i] if targets is not None else index[b] if b < len(index) else None,
                     "endpoint_at": index[b] if b < len(index) and statuses[i] != "no_calendar_endpoint" else None,
+                    "endpoint_field": "Open" if exit_at_open else "Close",
                     "endpoint": ends[i] if statuses[i] == "complete" else None,
                     "value": values[i], "status": statuses[i], "overlap": overlaps,
                 }
                 if statuses[i] == "complete":
                     begin = a + (raw["reference"] == "signal_close")
-                    span = h.bars.loc[index[begin]:index[b]] if begin < len(index) else h.bars.iloc[:0]
-                    hi = measurement(starts[i], span.High.max(skipna=False), unit, raw)
-                    lo = measurement(starts[i], span.Low.min(skipna=False), unit, raw)
+                    # An open exit observes only the opening price of its final
+                    # bar. The high and low of that session occur after the exit.
+                    span = h.bars.reindex(index[begin:b + (not exit_at_open)])
+                    high = span.High.max(skipna=False) if len(span) else ends[i]
+                    low = span.Low.min(skipna=False) if len(span) else ends[i]
+                    if exit_at_open:
+                        high, low = max(high, ends[i]), min(low, ends[i])
+                    hi = measurement(starts[i], high, unit, raw)
+                    lo = measurement(starts[i], low, unit, raw)
                     row["favorable"] = max(0., hi) if np.isfinite(hi) else np.nan
                     row["adverse"] = min(0., lo) if np.isfinite(lo) else np.nan
                     good.append(row)
@@ -204,9 +217,9 @@ def run_study(dataset, settings):
                       "kind": "signal"}
             markers = [marker]
             rows = evidence[i]
-            if raw["reference"] == "next_eligible_open" and rows and pd.notna(rows[0]["reference"]):
+            if raw["reference"] != "signal_close" and rows and pd.notna(rows[0]["reference"]):
                 markers.append({"date": rows[0]["reference_at"], "y": rows[0]["reference"],
-                                "text": "Open reference", "kind": "reference"})
+                                "text": "Entry open" if exit_at_open else "Open reference", "kind": "reference"})
             panels = panel_metrics(refs)
             thresholds = [{"metric": name, "y": value}
                           for name, value in dict.fromkeys(scalar_thresholds(raw["event"]))
@@ -224,8 +237,9 @@ def run_study(dataset, settings):
                     value = row["value"]
                     outcome = f"{value:+.2%}" if unit == "return" else f"{value:+.4g} {unit}"
                     label = f"{row['horizon']}{'d' if raw['horizon_unit'] == 'calendar_days' else ' bars' if raw['horizon_unit'] == 'bars' else ' sessions'}"
+                    text = f"Day {row['horizon']} exit open / {outcome}" if exit_at_open else f"{label} endpoint / {outcome}"
                     markers.append({"date": row["endpoint_at"], "y": row["endpoint"],
-                                    "text": f"{label} endpoint / {outcome}", "kind": "endpoint"})
+                                    "text": text, "kind": "endpoint"})
             if len(markers) > 1 and markers[1]["kind"] == "reference":
                 last = max(last, markers[1]["date"])
             notes = [f"{r['horizon']}: {r['status']}" for r in rows if r["status"] != "complete"]

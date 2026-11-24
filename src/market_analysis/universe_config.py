@@ -55,8 +55,8 @@ class RateLimit:
     request_jitter_seconds: float = 1.0
     max_requests_per_run: int = 500
     stop_on_rate_limit: bool = True
-    cooldown_minutes: float = 30.0
-    max_cooldown_minutes: float = 240.0
+    cooldown_minutes: float = 10.0
+    max_cooldown_minutes: float = 10.0
 
 
 @dataclass
@@ -97,9 +97,16 @@ class UniverseConfig:
     selection: Selection = field(default_factory=Selection)
     groups: dict = field(default_factory=dict)
     schema_version: int = 1
+    registry_name: str = "latest"
 
     def snapshot(self):
-        return asdict(self)
+        data = asdict(self)
+        if self.registry_name == "latest":
+            data.pop("registry_name")
+        return data
+
+    def registry_path(self, root):
+        return Path(root) / "data/universe/registry" / (self.registry_name + ".json")
 
 
 def _section(cls, value):
@@ -136,7 +143,11 @@ def load_universe_config(path=CONFIG_DIR / "universe.toml", groups=None):
         or raw.get("schema_version", 1) != 1
     ):
         raise ValueError("Unknown universe settings or unsupported schema_version")
+    registry_name = raw.get("registry_name", "latest")
+    if not isinstance(registry_name, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+", registry_name):
+        raise ValueError("registry_name must contain only letters, digits, underscores or hyphens")
     config = UniverseConfig(
+        registry_name=registry_name,
         **{
             name: _section(cls, raw.get(name, {}))
             for name, cls in (
@@ -191,6 +202,7 @@ def load_universe_config(path=CONFIG_DIR / "universe.toml", groups=None):
             "HK",
             "SH",
             "SZ",
+            "TW",
             "JP",
             "KR",
             "FR",
@@ -214,9 +226,13 @@ def load_universe_config(path=CONFIG_DIR / "universe.toml", groups=None):
         if group.mode not in {"list", "all_listed"}:
             raise ValueError(f"{name}: mode must be list or all_listed")
         if group.mode == "all_listed" and (
-            group.market not in {"US", "HK"} or group.asset_type not in {"equity", "etf"} or group.symbols
+            group.symbols or not (
+                group.market in {"US", "HK", "TW", "KR", "JP"} and group.asset_type in {"equity", "etf"}
+                or group.market in {"SH", "SZ"} and group.asset_type == "equity"
+            )
         ):
-            raise ValueError(f"{name}: all_listed requires a US/HK equity/ETF adapter and no symbols")
+            raise ValueError(f"{name}: all_listed requires a supported adapter and no symbols "
+                             "(US/HK/TW/KR/JP equity or ETF, SH/SZ equity)")
         if group.mode == "list" and not group.symbols:
             raise ValueError(f"{name}: list mode requires symbols")
         if groups is not None:

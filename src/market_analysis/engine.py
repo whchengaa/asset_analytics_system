@@ -62,18 +62,21 @@ class MarketReport:
         output, errors = {}, {}
         groups = defaultdict(list)
         for request in requests:
-            groups[(request.start, request.end)].append(request.symbol)
+            start = None if request.kind == "maximum_history" else request.start
+            groups[(start, request.end)].append(request.symbol)
         if requests and self.provider is None:
             self.provider = YahooProvider(self.config)
         for (start, end), symbols in groups.items():
             for offset in range(0, len(symbols), self.config.download_batch_size):
                 pending = symbols[offset : offset + self.config.download_batch_size]
-                self.progress(
-                    f"Fetching {len(pending)} symbol(s): {start.date()} to {end.date()} (end exclusive)"
-                )
+                window = "maximum daily history" if start is None else f"{start.date()} to {end.date()} (end exclusive)"
+                self.progress(f"Fetching {len(pending)} symbol(s): {window}")
                 for attempt in range(self.config.max_attempts):
                     try:
-                        downloaded = self.provider.fetch(pending, start, end)
+                        downloaded = (
+                            self.provider.fetch_max_daily(pending) if start is None
+                            else self.provider.fetch(pending, start, end)
+                        )
                     except DownloadPaused:
                         raise
                     except Exception as exc:
@@ -93,7 +96,10 @@ class MarketReport:
                             if dates.tz is not None:
                                 dates = dates.tz_convert(self.by_symbol[symbol].timezone).tz_localize(None)
                             dates = dates.normalize()
-                            completed = source.loc[(dates >= start) & (dates < end) & (dates <= latest)]
+                            in_window = (dates < end) & (dates <= latest)
+                            if start is not None:
+                                in_window &= dates >= start
+                            completed = source.loc[in_window]
                             if self.config.quarantine_invalid_rows:
                                 frame, rejected = normalise_daily(
                                     completed, self.by_symbol[symbol], quarantine=True
@@ -102,9 +108,9 @@ class MarketReport:
                                     self._quarantine(symbol, source, rejected)
                             else:
                                 frame = normalise_daily(completed, self.by_symbol[symbol])
-                            frame = frame.loc[
-                                (frame.index >= start) & (frame.index < end) & (frame.index <= latest)
-                            ]
+                            frame = frame.loc[(frame.index < end) & (frame.index <= latest)]
+                            if start is not None:
+                                frame = frame.loc[frame.index >= start]
                             if frame.empty:
                                 raise ValueError("No completed daily bars returned in the requested range.")
                             output[symbol] = frame
@@ -163,7 +169,8 @@ class MarketReport:
             unresolved = {
                 date
                 for date in capture.get("dates", [])
-                if self.required_start <= pd.Timestamp(date) <= latest
+                if pd.Timestamp(date) <= latest
+                and (self.config.maximum_history or pd.Timestamp(date) >= self.required_start)
                 and pd.Timestamp(date) not in frame.index
             }
             if unresolved:
@@ -288,7 +295,7 @@ class MarketReport:
                 try:
                     old, metadata = self.cache.load(item)
                 except Exception:
-                    if self.config.data_mode != "full_refresh":
+                    if self.config.data_mode != "full_refresh" and not self.config.maximum_history:
                         raise
                     old, metadata = None, {}
                 cached_splits = []
@@ -322,14 +329,16 @@ class MarketReport:
                     days=self.config.full_refresh_days + stagger
                 )
                 end = latest + pd.Timedelta(days=1)
-                if old is None or self.config.data_mode == "full_refresh" or due:
+                if self.config.maximum_history:
+                    start, kind = self.required_start, "maximum_history"
+                elif old is None or self.config.data_mode == "full_refresh" or due:
                     start = (
                         min(self.required_start, old.index.min()) if old is not None else self.required_start
                     )
                     kind = "initial" if old is None else "full_refresh"
                 elif cached_splits:
                     start, kind = min(self.required_start, old.index.min()), "adjustment_refresh"
-                elif self.required_start < requested:
+                elif self.required_start < requested and not metadata.get("maximum_history_checked_at"):
                     start, kind = self.required_start, "backfill"
                     end = min(end, old.index.min() + pd.Timedelta(days=self.config.overlap_days + 1))
                 elif old.index.max() < latest:
@@ -371,6 +380,14 @@ class MarketReport:
                     )
                 )
         self._process_requests(tails)
+        if self.config.maximum_history:
+            first_dates = {}
+            for symbol, frame in self.frames.items():
+                market = self.by_symbol[symbol].market
+                first = frame.index.min()
+                first_dates[market] = min(first_dates.get(market, first), first)
+            for market, first in first_dates.items():
+                self.clock.schedule(market, self.clock.session_coverage_start(market, first))
         for item in self.instruments:
             self._finish_record(item)
 
@@ -421,15 +438,20 @@ class MarketReport:
         symbol, item = request.symbol, self.by_symbol[request.symbol]
         old = self.frames.get(symbol)
         try:
-            full = request.kind in {"initial", "full_refresh", "adjustment_refresh"}
+            maximum = request.kind == "maximum_history"
+            full = request.kind in {"initial", "full_refresh", "adjustment_refresh", "maximum_history"}
+            retained_cached_rows = 0
+            merged = new if full or old is None else merge_daily(old, new)
             if full and old is not None:
                 if (
                     new.index.max() < old.index.max()
                     or new.index.min() > old.index.min()
                     or len(new) < len(old) * 0.95
                 ):
-                    raise ValueError("Full refresh unexpectedly lost cached coverage; kept old cache.")
-            merged = new if full or old is None else merge_daily(old, new)
+                    if not maximum or not self._compatible_history_extension(old, new, item):
+                        raise ValueError("Full refresh unexpectedly lost cached coverage; kept old cache.")
+                    merged = merge_daily(new, old)
+                    retained_cached_rows = len(old.index.difference(new.index))
             merged, splits = repair_split_prices(merged)
             metadata = dict(self.metadata.get(symbol, {}))
             provenance = getattr(self.provider, "input_provenance", None)
@@ -437,8 +459,9 @@ class MarketReport:
                 metadata["last_input_provenance"] = provenance(symbol)
             else:
                 metadata.pop("last_input_provenance", None)
+            observed_start = new.index.min() if maximum else request.start
             checked_start = min(
-                pd.Timestamp(metadata.get("history_checked_start", request.start)), request.start
+                pd.Timestamp(metadata.get("history_checked_start", observed_start)), observed_start
             )
             metadata.update(
                 last_check_at=self.now.isoformat(), history_checked_start=str(checked_start.date())
@@ -454,9 +477,19 @@ class MarketReport:
                 metadata.pop("hk_close_range_review", None)
             if full:
                 metadata["last_full_refresh"] = self.now.isoformat()
+            if maximum:
+                metadata["maximum_history_checked_at"] = self.now.isoformat()
+                metadata["maximum_history_response"] = {
+                    "period": "max", "interval": "1d", "completed_rows": len(new),
+                    "first_date": str(new.index.min().date()), "last_date": str(new.index.max().date()),
+                }
+                if retained_cached_rows:
+                    metadata["maximum_history_response"]["retained_cached_rows"] = retained_cached_rows
             metadata = self.cache.save(item, merged, metadata)
             self.frames[symbol], self.metadata[symbol] = merged, metadata
             record = self.records[symbol]
+            if retained_cached_rows:
+                record["Notes"] = f"Retained {retained_cached_rows} valid cached row(s) absent from maximum history"
             if splits:
                 record["Split repair"] = "Rescaled downloaded history around " + ", ".join(splits)
             elif full and record.get("Split repair"):
@@ -464,6 +497,15 @@ class MarketReport:
         except Exception as exc:
             self.records[symbol]["Notes"] = f"{type(exc).__name__}: {exc}"
             self.records[symbol]["Refresh failed"] = True
+
+    @staticmethod
+    def _compatible_history_extension(old, new, item):
+        """Require additional dates and an unchanged price basis before merging."""
+        return (
+            not new.index.difference(old.index).empty
+            and not new.index.intersection(old.index).empty
+            and not adjustment_changed(old, new, item)
+        )
 
     def _finish_record(self, item):
         record = self.records[item.symbol]
@@ -489,17 +531,22 @@ class MarketReport:
             notes.append(
                 f"Quarantined {record['Quarantined rows']} invalid provider row(s); raw values/reasons retained separately; historical coverage has gaps"
             )
-        close_dates = hk_close_range_dates(frame.loc[frame.index >= self.required_start], item)
+        review_frame = frame if self.config.maximum_history else frame.loc[frame.index >= self.required_start]
+        close_dates = hk_close_range_dates(review_frame, item)
         if close_dates:
             record["HK close outside traded range"] = len(close_dates)
             notes.append(
                 f"{len(close_dates)} HK close(s) outside reported traded range; nominal-close rules permit this; raw values retained, individual bars unverified"
             )
-        expected = self.clock.sessions(item.market, frame.index.min(), frame.index.max())
+        first = self.clock.session_coverage_start(item.market, frame.index.min())
+        expected = self.clock.sessions(item.market, first, frame.index.max())
         gaps = expected.difference(frame.index)
         if len(gaps):
             notes.append(f"{len(gaps)} missing session(s), possibly suspensions or provider gaps")
-        off_calendar = frame.index.difference(expected)
+        calendar_dates = frame.index[frame.index >= first]
+        if len(calendar_dates) < len(frame):
+            notes.append(f"{len(frame) - len(calendar_dates)} observation(s) predate exchange calendar coverage")
+        off_calendar = calendar_dates.difference(expected)
         if len(off_calendar):
             notes.append(f"{len(off_calendar)} off-calendar observation(s)")
         if frame["Volume"].isna().any():

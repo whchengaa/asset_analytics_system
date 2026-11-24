@@ -73,6 +73,61 @@ class HistoryReuseTests(unittest.TestCase):
         self.assertEqual(report.records["TEST"]["Status"], "fresh")
         self.provider._download.assert_not_called()
 
+    def test_maximum_history_keeps_older_rows_and_excludes_future_observations(self):
+        old_row = self.frame.iloc[:1].set_axis(
+            pd.DatetimeIndex(["1980-12-12"], tz="America/New_York", name="Date")
+        )
+        self.provider._download.return_value = {"TEST": pd.concat([old_row, self.frame])}
+        item = Instrument("TEST", "Test", "US", "USD")
+        config = replace(self.provider.config, maximum_history=True)
+        report = MarketReport(config, [item], self.provider, progress=None)
+        report.update()
+        self.provider._download.assert_called_once_with(
+            ["TEST"], period="max", interval="1d", actions=True, ignore_tz=True
+        )
+        frame, meta = report.cache.load(item)
+        self.assertEqual(frame.index.min(), pd.Timestamp("1980-12-12"))
+        self.assertEqual(frame.index.max(), pd.Timestamp("2026-11-06"))
+        self.assertEqual(meta["maximum_history_response"]["completed_rows"], 3)
+
+    def test_maximum_history_preserves_cache_if_yahoo_returns_less_coverage(self):
+        item = Instrument("TEST", "Test", "US", "USD")
+        config = replace(self.provider.config, maximum_history=True)
+        report = MarketReport(config, [item], self.provider, progress=None)
+        initial_rows = self.frame.iloc[:2].tz_localize(None)
+        report.cache.save(item, initial_rows, {"history_checked_start": "2026-11-05"})
+        path, metadata_path = report.cache.paths(item.symbol)
+        before = path.read_bytes(), metadata_path.read_bytes()
+        self.provider._download.return_value = {"TEST": self.frame.iloc[1:]}
+        report.update()
+        self.assertTrue(report.records["TEST"]["Refresh failed"])
+        self.assertEqual((path.read_bytes(), metadata_path.read_bytes()), before)
+
+    def test_japan_maximum_history_can_predate_exchange_calendar_coverage(self):
+        index = pd.DatetimeIndex(["1995-01-04", "2026-11-06"], name="Date")
+        self.provider._download.return_value = {"1234.T": self.frame.iloc[:2].set_axis(index)}
+        item = Instrument("1234.T", "Test Japan", "JP", "JPY")
+        config = replace(self.provider.config, maximum_history=True)
+        report = MarketReport(config, [item], self.provider, progress=None)
+        report.update()
+        self.assertEqual(report.frames[item.symbol].index.min(), pd.Timestamp("1995-01-04"))
+        self.assertIn("predate exchange calendar coverage", report.records[item.symbol]["Notes"])
+
+    def test_compatible_maximum_history_can_extend_cache_and_retain_the_latest_row(self):
+        config = replace(self.provider.config, maximum_history=True)
+        item = Instrument("TEST", "Test", "US", "USD")
+        report = MarketReport(config, [item], self.provider, progress=None)
+        report.cache.save(item, self.frame.iloc[:2].tz_localize(None), {})
+        older_row = self.frame.iloc[:1].set_axis(
+            pd.DatetimeIndex(["1980-12-12"], tz="America/New_York", name="Date")
+        )
+        self.provider._download.return_value = {"TEST": pd.concat([older_row, self.frame.iloc[:1]])}
+        report.update()
+        frame, metadata = report.cache.load(item)
+        self.assertEqual(list(frame.index), list(pd.to_datetime(["1980-12-12", "2026-11-05", "2026-11-06"])))
+        self.assertEqual(metadata["maximum_history_response"]["retained_cached_rows"], 1)
+        self.assertEqual(report.records[item.symbol]["Status"], "fresh")
+
     def test_reports_do_not_prefetch_and_a_paused_guard_still_stops_reuse(self):
         self.provider.config.prefetch_history_for_metadata = False
         self.provider.describe("TEST")

@@ -47,7 +47,7 @@ def safe(value):
 
 def identity(dataset, settings):
     root = Path(__file__).resolve().parents[1]
-    names = ("assets", "cache", "calendars", "charts", "constants", "ingestion", "metrics", "prices", "screen_rules")
+    names = ("assets", "cache", "calendars", "charts", "config", "constants", "ingestion", "metrics", "prices", "screen_rules")
     code = {str(path.relative_to(root)): sha256(path) for path in
             [*(root / f"{name}.py" for name in names), *sorted(Path(__file__).parent.glob("*.py"))]}
     return {
@@ -156,16 +156,17 @@ def render_image(folder, request, frames, manifest):
     if ticker not in frames:
         frames.clear()  # requests are grouped by ticker for event studies
         frames[ticker] = pd.read_parquet(checked(folder, request["data"], manifest))
-    frame = frames[ticker].reindex(pd.to_datetime(request["dates"]))
+    frame = frames[ticker]
+    dates = pd.to_datetime(request["dates"])
     for marker in request["markers"]:
-        if pd.Timestamp(marker["date"]) not in frame.index or not math.isfinite(marker["y"]):
+        stamp = pd.Timestamp(marker["date"])
+        if stamp not in dates or not math.isfinite(marker["y"]):
             raise ValueError(f"Invalid saved marker in {request['id']}")
         if marker["kind"] == "indicator":
-            y = frame.at[pd.Timestamp(marker["date"]), marker["metric"]]
-            if not math.isclose(y, marker["y"]):
+            if stamp not in frame.index or not math.isclose(frame.at[stamp, marker["metric"]], marker["y"]):
                 raise ValueError(f"Indicator marker disagrees with saved inputs: {request['id']}")
     _use_batch_backend()
-    fig = plot_research_period(frame, request)
+    fig = plot_research_period(frame, request, dates=dates)
     target = folder / request["image"]
     target.parent.mkdir(exist_ok=True)
     handle, temp = tempfile.mkstemp(suffix=".png", dir=target.parent)

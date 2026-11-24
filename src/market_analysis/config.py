@@ -17,7 +17,7 @@ class ReportConfig:
     display_years: int | None = None  # optional legacy override
     display_start: str | None = None
     ma_windows: tuple[int, ...] = (200, 150, 50, 20, 10)
-    show_bollinger: bool = False
+    show_bollinger: bool = True
     bb_window: int = 20
     bb_std: float = 2.0
     bb_ddof: int = 0
@@ -56,6 +56,7 @@ class ReportConfig:
     metadata_source: str = "info"
     quarantine_invalid_rows: bool = False
     prefetch_history_for_metadata: bool = False
+    maximum_history: bool = False
 
     def __post_init__(self):
         if type(self.chart_workers) is not int or not 1 <= self.chart_workers <= 4:

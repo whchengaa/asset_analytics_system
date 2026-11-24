@@ -45,7 +45,10 @@ def metric_definition(name):
     if expression in {"open", "high", "low", "close", "volume"}:
         unit = "volume" if expression == "volume" else "price"
         return Metric(name, timeframe, expression, (), unit, 1)
-    match = re.fullmatch(r"(sma|rsi|atr|return|up_days|green_candles|volume_ratio|prior_high)_(\d{1,4})", expression)
+    match = re.fullmatch(
+        r"(sma|rsi|atr|return|up_days|green_candles|volume_ratio|prior_high|prior_low|drawdown|recovery|volatility|range_ratio|quiet_volume)_(\d{1,4})",
+        expression,
+    )
     if match:
         kind, number = match.groups()
         window = int(number)
@@ -53,9 +56,12 @@ def metric_definition(name):
             unit = {
                 "sma": "price", "rsi": "rsi", "atr": "price", "return": "fraction",
                 "up_days": "fraction", "green_candles": "count", "volume_ratio": "ratio", "prior_high": "price",
+                "prior_low": "price", "drawdown": "fraction", "recovery": "fraction", "volatility": "fraction",
+                "range_ratio": "ratio", "quiet_volume": "ratio",
             }[kind]
             bars = window if kind in {"sma", "green_candles"} else window + 1
-            return Metric(name, timeframe, kind, (window,), unit, bars)
+            return Metric(name, timeframe, kind, (window,), unit,
+                          2 * window if kind in {"range_ratio", "quiet_volume"} else bars)
     match = re.fullmatch(r"bb_(\d{1,4})_(\d{1,3}(?:p\d{1,4})?)_(middle|upper|lower)", expression)
     if match:
         window, deviations, band = match.groups()
@@ -132,8 +138,20 @@ class MetricSeries:
             opening = self.bars["Open"]
             observed = np.isfinite(self.close) & np.isfinite(opening)
             return self.close.gt(opening).where(observed).rolling(window).sum()
-        if kind == "prior_high":
-            return self.bars["High"].shift().rolling(window).max()
+        if kind in {"prior_high", "prior_low"}:
+            return (self.bars["High"].shift().rolling(window).max() if kind == "prior_high"
+                    else self.bars["Low"].shift().rolling(window).min())
+        if kind in {"drawdown", "recovery"}:
+            rolling = self.close.rolling(window)
+            return self.close / (rolling.max() if kind == "drawdown" else rolling.min()) - 1
+        if kind == "volatility":
+            return self.close.pct_change(fill_method=None).rolling(window).std(ddof=0)
+        if kind in {"range_ratio", "quiet_volume"}:
+            values = ((self.bars["High"] - self.bars["Low"]) / self.close if kind == "range_ratio"
+                      else self.bars["Volume"])
+            average = values.rolling(window).mean()
+            earlier = average.shift(window)
+            return average / earlier.where(earlier.gt(0))
         if kind == "volume_ratio":
             volume = self.bars["Volume"]
             baseline = volume.shift().rolling(window).mean()

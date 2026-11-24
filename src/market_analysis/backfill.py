@@ -29,7 +29,8 @@ def run_full_backfill(
     now = utc_timestamp(as_of)
     run_id = "full_backfill_" + utc_timestamp().strftime("%Y%m%dT%H%M%S%fZ")
     folder = root / "output/research/market_coverage" / run_id
-    latest = root / "data/ingestion/full_backfill.json"
+    status_name = "full_backfill" if config.registry_name == "latest" else f"full_backfill_{config.registry_name}"
+    latest = root / "data/ingestion" / f"{status_name}.json"
     latest.parent.mkdir(parents=True, exist_ok=True)
     state = dict(
         run_id=run_id, pid=os.getpid(), status="running", as_of=now.isoformat(),
@@ -44,7 +45,7 @@ def run_full_backfill(
         atomic_json(folder / "runner.json", state)
         atomic_json(latest, state)
 
-    lock = FileLock(str(latest.with_suffix(".lock")))
+    lock = FileLock(str(latest.parent / "full_backfill.lock"))
     try:
         lock.acquire(timeout=0)
     except Timeout as exc:

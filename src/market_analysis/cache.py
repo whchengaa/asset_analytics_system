@@ -46,12 +46,17 @@ class CacheStore:
         for name in ("symbol", "market", "currency"):
             if metadata.get(name) != getattr(instrument, name):
                 raise ValueError(f"Cache {name} does not match watchlist; select full_refresh.")
+        return self.decode(contents, instrument, self.config.cache_format), metadata
+
+    @staticmethod
+    def decode(contents, instrument, cache_format):
+        """Decode a cache revision already pinned and checksum-verified by the caller."""
         frame = (
             pd.read_parquet(io.BytesIO(contents))
-            if self.config.cache_format == "parquet"
+            if cache_format == "parquet"
             else pd.read_csv(io.BytesIO(contents), index_col="Date", parse_dates=["Date"], float_precision="round_trip")
         )
-        return normalise_daily(frame, instrument), metadata
+        return normalise_daily(frame, instrument)
 
     def save(self, instrument, frame, metadata):
         path, meta_path = self.paths(instrument.symbol)

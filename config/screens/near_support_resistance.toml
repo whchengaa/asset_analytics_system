@@ -1,0 +1,15 @@
+name = "near_support_resistance"
+
+[levels]
+mode = "either"  # either, support, or resistance
+lookback_sessions = 252
+sma_windows = [50, 150, 200]
+swing_before = 5
+swing_after = 3
+confirmation_sessions = 20
+min_move_fraction = 0.08
+atr_window = 14
+min_move_atr = 2.0
+proximity_fraction = 0.03
+break_atr = 0.5
+break_closes = 2

@@ -240,7 +240,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(filter_summary(summary, markets=["US"]).Symbol.tolist(), ["TEST"])
 
     def test_cli_exposes_both_chart_modes_and_output_modes(self):
-        args = build_parser().parse_args(
+        parser = build_parser()
+        args = parser.parse_args(
             [
                 "report",
                 "--chart-mode",
@@ -256,6 +257,9 @@ class WorkflowTests(unittest.TestCase):
         )
         self.assertEqual(args.chart_mode, "entry_plan")
         self.assertEqual(args.timeframes, ["daily", "weekly"])
+        self.assertTrue(load_config(args.config, show_bollinger=args.bollinger).show_bollinger)
+        args = parser.parse_args(["report", "--no-bollinger"])
+        self.assertFalse(load_config(args.config, show_bollinger=args.bollinger).show_bollinger)
 
 
 if __name__ == "__main__":

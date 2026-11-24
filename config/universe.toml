@@ -1,6 +1,6 @@
 # Maintained histories. Independent from config/watchlist.json (report contents).
 # Custom group names are allowed. Add a supported market in list mode;
-# all_listed discovery currently supports US/HK equities and ETFs only.
+# all_listed supports US/HK/TW/KR/JP equities and ETFs, and SH/SZ equities.
 schema_version = 1
 
 [history]
@@ -34,8 +34,9 @@ min_request_interval_seconds = 0.125
 request_jitter_seconds = 0.125
 max_requests_per_run = 500
 stop_on_rate_limit = true
-cooldown_minutes = 30.0
-max_cooldown_minutes = 240.0
+# Yahoo's longer Retry-After still takes precedence.
+cooldown_minutes = 10.0
+max_cooldown_minutes = 10.0
 
 [calibration]
 # No calibration is performed by backfill/update. Explicit command + opt-in only.
