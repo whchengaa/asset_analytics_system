@@ -86,6 +86,20 @@ Markdown-to-PDF commands additionally need `pandoc` on PATH. The source-indexing
 
 Editable installs work from any working directory. A wheel installation can locate this checkout from its working directory; otherwise set `MARKET_ANALYSIS_HOME` to the absolute path of this `asset_analytics_system` directory. Data and output defaults are anchored here, and CLI artifact paths are checked against this boundary.
 
+## Interactive chart viewer
+
+From `asset_analytics_system/`, run:
+
+```bash
+.venv/bin/market-analysis chart-viewer
+```
+
+Open [http://127.0.0.1:8765/](http://127.0.0.1:8765/) in your browser. Use a Yahoo ticker such as `NVDA` or `0700.HK`, choose Daily or Weekly, and toggle the overlays and indicator panes above the chart. For crypto, use a pair such as `BTC-USD`, `BTC/USD`, or `ETH-USD`. Drag to pan, scroll to zoom, or choose a range below the chart. Use `--port` if 8765 is occupied. Stop the server with Ctrl+C in its terminal.
+
+The viewer reads the existing Yahoo cache on each chart load and uses the report settings for price basis, moving averages, Bollinger Bands, and volume. RSI and completed weekly bars come from the shared report engine. After refreshing prices through the usual workflow, load the ticker again to see the new data.
+
+TradingView Lightweight Charts 5.3.0 is bundled from the official npm package, with its license and attribution in `src/market_analysis/chart_web/vendor/`. The viewer serves the bundle locally and requires no Node.js installation or CDN at runtime.
+
 ## Run charts and reports
 
 Edit `config/watchlist.json` and `config/report.toml`, then run the following with the local environment activated (or prefix each command with `uv run --extra reports`):

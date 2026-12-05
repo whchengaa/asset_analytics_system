@@ -15,6 +15,10 @@
 !/src/**/*.py
 !/src/**/*.mjs
 !/src/**/*.swift
+!/src/market_analysis/chart_web/*.css
+!/src/market_analysis/chart_web/*.html
+!/src/market_analysis/chart_web/vendor/LICENSE
+!/src/market_analysis/chart_web/vendor/NOTICE
 !/tests/**/*.py
 !/tests/**/*.mjs
 !/migration/source_ingestion/*.py

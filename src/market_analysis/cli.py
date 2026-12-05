@@ -65,6 +65,9 @@ def build_parser():
     charts.add_argument("--expected-date")
     charts.add_argument("--chart-mode", choices=["standard", "entry_plan"], default="standard")
     charts.add_argument("--cache-only", action="store_true")
+    viewer = commands.add_parser("chart-viewer", help="Open interactive charts from the local price cache")
+    viewer.add_argument("--config", type=Path, default=CONFIG_DIR / "report.toml")
+    viewer.add_argument("--port", type=int, default=8765)
     recipe = commands.add_parser("recipe", help="Run a preserved dated research/report recipe")
     recipe.add_argument("name", nargs="?", help="Use --list for available recipes")
     recipe.add_argument("--list", action="store_true")
@@ -120,6 +123,10 @@ def main(argv=None):
         render(argv[1:])
         return 0
     args = build_parser().parse_args(argv)
+    if args.command == "chart-viewer":
+        from .chart_viewer import serve
+
+        return serve(args.config, args.port)
     if args.command == "outputs":
         from . import publications
 

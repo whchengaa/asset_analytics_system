@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Market Charts</title>
+  <link rel="stylesheet" href="/viewer.css">
+  <script type="module" src="/viewer.mjs"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"></span>Market Charts</div>
+    <form id="symbol-form" role="search">
+      <label class="sr-only" for="symbol">Yahoo ticker</label>
+      <input id="symbol" type="search" placeholder="Ticker or pair" autocomplete="off" spellcheck="false"
+             maxlength="32" aria-controls="suggestions" required>
+      <button class="load" type="submit" aria-label="Load">
+        <span class="load-text">Load</span><span class="load-icon" aria-hidden="true"></span>
+      </button>
+      <div id="suggestions" class="suggestions" hidden></div>
+    </form>
+    <div class="toolbar" role="group" aria-label="Chart controls">
+      <div id="favorites" class="quick" aria-label="Quick symbols"></div>
+      <div class="segmented" id="timeframe" role="group" aria-label="Timeframe">
+        <button type="button" data-timeframe="daily" aria-pressed="true">Daily</button>
+        <button type="button" data-timeframe="weekly" aria-pressed="false">Weekly</button>
+      </div>
+    </div>
+    <span class="source"><span aria-hidden="true"></span>Local Yahoo cache</span>
+  </header>
+  <main>
+    <section class="workspace" aria-label="Market chart workspace">
+      <div class="overview">
+        <div class="identity">
+          <h1 id="ticker">Market chart</h1>
+          <span id="instrument" class="metadata"></span>
+        </div>
+        <div id="indicators" class="indicators" role="group" aria-label="Technical indicators"></div>
+      </div>
+      <div id="bar-details" class="bar-details"></div>
+      <div class="stage">
+        <div id="chart" role="region" aria-label="Interactive candlestick chart"></div>
+        <div class="pane-readouts">
+          <div id="volume-readout" class="pane-readout" hidden>
+            <span>Volume</span> <b id="volume-value"></b>
+            <span id="volume-average"></span>
+          </div>
+          <div id="rsi-readout" class="pane-readout" hidden>
+            <span id="rsi-label">RSI</span> <b id="rsi-value"></b>
+          </div>
+        </div>
+        <div id="message" class="message" role="status">Loading the price cache…</div>
+      </div>
+      <div class="chart-footer">
+        <div class="segmented" id="range" role="group" aria-label="Visible date range">
+          <button type="button" data-months="3" aria-pressed="false">3M</button>
+          <button type="button" data-months="6" aria-pressed="true">6M</button>
+          <button type="button" data-months="12" aria-pressed="false">1Y</button>
+          <button type="button" data-months="0" aria-pressed="false">All</button>
+        </div>
+        <span id="coverage" class="metadata" aria-live="polite"></span>
+      </div>
+    </section>
+    <footer>
+      <span id="cache-note"></span>
+      <a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">TradingView Lightweight Charts™</a>
+      <a href="/vendor/NOTICE" target="_blank" rel="noopener noreferrer">Attribution notice</a>
+    </footer>
+  </main>
+</body>
+</html>
