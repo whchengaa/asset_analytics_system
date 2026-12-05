@@ -1,4 +1,8 @@
 """Persist run evidence and render its chart inventory from saved inputs."""
+import ast
+from dataclasses import asdict
+from importlib.util import resolve_name
+from hashlib import sha256 as bytes_digest
 from html import escape
 import json
 import math
@@ -16,13 +20,13 @@ from ..assets import audit_assets, consolidate_assets, sha256
 from ..charts import _use_batch_backend, plot_research_period, plotting
 from ..feature_cache import stable_hash
 from ..metrics import METRIC_VERSION
-from ..paths import OUTPUT_DIR, project_output
+from ..paths import PROJECT_DIR, find_run, project_output, run_root
 from ..storage import atomic_csv, atomic_parquet
 from ..utils import atomic_json, package_versions
 from .history import date_text
 
 
-ROOT = OUTPUT_DIR / "research" / "backtests"
+ROOT = run_root("backtests")
 
 
 def plain(value):
@@ -45,13 +49,68 @@ def safe(value):
     return re.sub(r"[^a-zA-Z0-9_.-]", "_", value).strip(".") or "run"
 
 
+def material_code(root):
+    """Resolve local imports recursively, including conditional fundamental and indicator imports."""
+    package = root.name
+    todo = [Path(__file__), *(root / "backtesting" / name for name in
+                              ("events.py", "portfolio.py", "config.py", "history.py"))]
+    files = {}
+    def module_file(name):
+        if not (name == package or name.startswith(package + ".")):
+            return None
+        local = root.joinpath(*name.split(".")[1:])
+        path = local / "__init__.py" if local.is_dir() else local.with_suffix(".py")
+        return path if path.is_file() else None
+    while todo:
+        path = todo.pop()
+        key = path.relative_to(root).as_posix()
+        if key in files:
+            continue
+        source = path.read_bytes()
+        files[key] = bytes_digest(source).hexdigest()
+        parent = ".".join((package, *path.parent.relative_to(root).parts))
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                name = "." * node.level + (node.module or "")
+                base = resolve_name(name, parent) if node.level else name
+                names = [base, *(base + "." + alias.name for alias in node.names)]
+            else:
+                continue
+            todo.extend(found for name in names if (found := module_file(name)) is not None)
+    return files
+
+
 def identity(dataset, settings):
     root = Path(__file__).resolve().parents[1]
-    names = ("assets", "cache", "calendars", "charts", "config", "constants", "ingestion", "metrics", "prices", "screen_rules")
-    code = {str(path.relative_to(root)): sha256(path) for path in
-            [*(root / f"{name}.py" for name in names), *sorted(Path(__file__).parent.glob("*.py"))]}
+    code = material_code(root)
+    raw = {key: value for key, value in settings.raw.items()
+           if key not in {"screen", "screen_archive", "watchlist", "universe_history", "analytics_inputs", "as_of"}}
+    if "fundamentals_commits" in raw:
+        from ..fundamentals.store import Store
+        raw["fundamentals_commits"] = sorted(set(raw["fundamentals_commits"]))
+        raw["fundamental_manifest_hashes"] = {p.stem: sha256(p) for p in
+            Store(dataset.cache_dir).commits(raw["fundamentals_commits"])}
+    universe = ("dated_membership" if "universe_history" in settings.raw else
+                "current_cache_reconstruction" if "all_cached" in raw else "fixed_list")
+    instrument_inputs = {}
+    for ticker, h in dataset.frames.items():
+        schedule = pd.util.hash_pandas_object(h.schedule, index=True).values.tobytes()
+        instrument_inputs[ticker] = {"instrument": asdict(h.item), "timezone": h.item.timezone,
+            "calendar_columns": list(h.schedule.columns), "calendar_sha256": bytes_digest(schedule).hexdigest(),
+            "price_metadata": {key: h.metadata.get(key) for key in
+                ("observed_at", "storage_basis", "provider", "schema_version", "study_latest_completed")}}
+    selection_outcomes = {
+        ticker: {field: str(row[field]).replace(str(PROJECT_DIR) + "/", "")
+                 for field in ("status", "execution", "reason", "revision_availability") if field in row}
+        for ticker, row in sorted(dataset.coverage.items())
+    }
     return {
-        "schema": 1, "mode": settings.mode, "config": plain(settings.raw),
+        "selection_outcomes": selection_outcomes, "schema": 2, "mode": settings.mode, "config": plain(raw),
+        "universe_basis": universe, "price_history_basis": "historical reconstruction from frozen revisions",
+        "screen_basis": "dated archived selections" if "screen_archive" in settings.raw else "recomputed or none",
+        "instrument_inputs": instrument_inputs,
         "as_of": dataset.now.isoformat(), "metric_version": METRIC_VERSION, "code": code,
         "versions": package_versions(),
         "ticker_selection": dataset.symbols, "categories": dataset.categories, "resolved_fx": dataset.fx,
@@ -70,7 +129,7 @@ def new_run(dataset, settings, tables, charts):
             saved = json.loads(path.read_text())
             if saved.get("status") in {"charts_pending", "complete", "chart_errors"}:
                 return publish_locked(folder, saved)
-        manifest = {**config, "run_id": run_id, "status": "writing", "artifacts": {}}
+        manifest = {**config, "built_at": pd.Timestamp.now(tz="UTC").isoformat(), "run_id": run_id, "status": "writing", "artifacts": {}}
         atomic_json(path, manifest)
         files = manifest["artifacts"]
         requests = []
@@ -286,9 +345,9 @@ document.querySelector('input').addEventListener('input', e => {{
 
 
 def load_run(location):
-    folder = project_output(ROOT / location if Path(location).name == location else Path(location))
+    folder = project_output(find_run("backtests", location) if Path(location).name == location else Path(location))
     manifest = json.loads((folder / "manifest.json").read_text())
-    if manifest.get("schema") != 1 or manifest.get("status") == "writing":
+    if manifest.get("schema") not in {1, 2} or manifest.get("status") == "writing":
         raise ValueError("Saved run has no published analytical evidence")
     return folder, manifest
 

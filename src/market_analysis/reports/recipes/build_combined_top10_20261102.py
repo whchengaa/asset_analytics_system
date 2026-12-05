@@ -7,7 +7,11 @@ from __future__ import annotations
 from market_analysis.storage import copy_artifact
 
 
-def main():
+from market_analysis.reports.recipe_replay import frozen_seed, publish_recipe, replay_job
+
+
+@replay_job('combined-top10-2026-11-02')
+def main(work):
     from market_analysis.paths import PROJECT_DIR
     from pathlib import Path
     from io import BytesIO
@@ -25,15 +29,15 @@ def main():
 
     DATE = "2026-11-02"
     W, H = 1200, 900
-    WORK = PROJECT_DIR / "output/work/combined_top10_20261102"
-    OUT = PROJECT_DIR / "output/pdf/combined_structural_fundamental_top10_2026-11-02.pdf"
-    RESEARCH = PROJECT_DIR / "output/research/combined_top10_2026-11-02.json"
-    PLANS = PROJECT_DIR / "output/research/structural_trade_ranking_2026-11-01.json"
+    WORK = work
+    OUT = work / "combined_structural_fundamental_top10_2026-11-02.pdf"
+    RESEARCH = frozen_seed("output/runs/investment-research/combined_top10_2026-11-02.json")
+    PLANS = PROJECT_DIR / "output/runs/investment-research/structural_trade_ranking_2026-11-01.json"
     MACRO = (
-        PROJECT_DIR / "output/reports/markdown"
+        PROJECT_DIR / "output/runs/published-sources/markdown"
         / "seven_day_market_summary_2026-10-25T16-00_2026-11-01T16-00_revised.md"
     )
-    VAL_ROOT = PROJECT_DIR / "output"
+    VAL_ROOT = PROJECT_DIR / "output/runs/market-report"
     CHART_ROOT = WORK / "chart_inputs/charts"
     RATINGS = {
         "ADSK": ([8, 10, 9], 13, 3, 3),
@@ -258,14 +262,14 @@ def main():
         else:
             recorded = []
         if recorded:
-            paths = [Path(row["file"]) for row in recorded]
+            paths = [VAL_ROOT / Path(row["file"]).parent.name / "valuations.csv" for row in recorded]
             for row, path in zip(recorded, paths):
                 if hashlib.sha256(path.read_bytes()).hexdigest() != row["sha256"]:
                     raise ValueError(f"Saved valuation snapshot changed: {path}")
         else:
             cutoff = "market_report_" + DATE.replace("-", "")
             paths = sorted(
-                path for path in VAL_ROOT.glob("*/valuations.csv") if path.parent.name[:22] <= cutoff
+                path for path in VAL_ROOT.glob("market_report_*/valuations.csv") if path.parent.name[:22] <= cutoff
             )
         snapshots = []
         candidates = {}
@@ -928,7 +932,7 @@ def main():
         local = [
             (
                 "Technical source",
-                f"{PROJECT_DIR.name}/output/pdf/structural_stop_top20_2026-11-01.pdf; saved structural_trade_ranking_2026-11-01.json. Underlying market report generated Nov 1, 18:27 HKT; equity session Oct 30.",
+                f"{PROJECT_DIR.name}/output/runs/published-sources/pdf/structural_stop_top20_2026-11-01.pdf; saved structural_trade_ranking_2026-11-01.json. Underlying market report generated Nov 1, 18:27 HKT; equity session Oct 30.",
             ),
             (
                 "Latest referenced chat",
@@ -936,11 +940,11 @@ def main():
             ),
             (
                 "Macro source",
-                f"{PROJECT_DIR.name}/output/reports/markdown/{MACRO.name}. Source URLs and numerical conflicts are preserved there.",
+                f"{PROJECT_DIR.name}/output/runs/published-sources/markdown/{MACRO.name}. Source URLs and numerical conflicts are preserved there.",
             ),
             (
                 "Valuation source",
-                f"{PROJECT_DIR.name}/output/*/valuations.csv, deduplicated by actual Snapshot UTC. Latest chosen full export: market_report_20261101_182748/valuations.csv. Snapshot 2026-11-01T09:41:31.238208+00:00. Supporting MU next-FY revenue estimate is from the corresponding data/market_cache/yahoo/valuations/MU.json record.",
+                f"{PROJECT_DIR.name}/output/runs/market-report/*/valuations.csv, deduplicated by actual Snapshot UTC. Latest chosen full export: market_report_20261101_182748/valuations.csv. Snapshot 2026-11-01T09:41:31.238208+00:00. Supporting MU next-FY revenue estimate is from the corresponding data/market_cache/yahoo/valuations/MU.json record.",
             ),
         ]
         y = 760
@@ -1103,7 +1107,8 @@ def main():
             },
         }
         artifact["chart_style"] = json.loads((CHART_ROOT.parent / "chart_audit.json").read_text())
-        RESEARCH.write_text(json.dumps(artifact, indent=2))
+        (work / "combined_top10_2026-11-02.json").write_text(json.dumps(artifact, indent=2))
+        print(publish_recipe(work, OUT, family="screens", edition=DATE, title="combined-structural-fundamental-top10"))
         (WORK / "layout_audit.json").write_text(json.dumps(report.audit, indent=2))
         print(
             json.dumps(

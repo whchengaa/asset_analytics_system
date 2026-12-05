@@ -9,7 +9,7 @@ SOURCES = [
         "Latest market report",
         "Nov 4, 20:02 HKT",
         "Local PDF; daily bars through Nov 3",
-        str(BASE / "output/market_report_20261104_200201/market_report.pdf"),
+        str(BASE / "output/runs/market-report/market_report_20261104_200201/market_report.pdf"),
         "",
     ),
     (
@@ -25,7 +25,7 @@ SOURCES = [
         "Valuation snapshot",
         "Nov 4, 00:37 UTC",
         "Provider estimates; different accounting bases may apply",
-        str(BASE / "output/market_report_20261104_200201/valuations.csv"),
+        str(BASE / "output/runs/market-report/market_report_20261104_200201/valuations.csv"),
         "",
     ),
     (

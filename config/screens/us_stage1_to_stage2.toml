@@ -1,0 +1,28 @@
+name = "us_stage1_to_stage2"
+markets = ["US"]
+asset_types = ["stock"]
+
+[stage2]
+# The 30% Trend Template threshold also covers the 25–30% transition rally.
+min_above_52w_low = 0.30
+max_below_52w_high = 0.25
+min_rs = 70
+sma_rise_sessions = 21
+preferred_sma_rise_sessions = 84
+
+# Operational definitions for qualitative Stage 1 and Stage 2 evidence.
+base_weeks = 8
+prior_decline_weeks = 12
+min_prior_decline = 0.10
+max_base_range = 0.30
+max_base_ma_change = 0.06
+max_median_base_ma_distance = 0.10
+max_base_to_prior_volume = 1.0
+min_advance_weeks = 4
+max_advance_weeks = 16
+volume_average_weeks = 10
+big_up_week_return = 0.03
+big_up_week_volume_ratio = 1.25
+min_pullback = 0.03
+max_recovery_sessions = 10
+max_recovery_distance = 0.02

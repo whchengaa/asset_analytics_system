@@ -49,6 +49,15 @@ class MarketClock:
             # Calendar construction uses shared holiday state. In particular,
             # building XKRX in parallel can misalign the dates and session closes.
             with _CALENDAR_FACTORY_LOCK:
+                default = xcals.get_calendar(name)
+                first, final = default.bound_min(), default.bound_max()
+                if first is not None:
+                    lower = max(first, lower)
+                if final is not None:
+                    today = self.now.tz_convert(MARKETS[market][1]).tz_localize(None).normalize()
+                    if today > final:
+                        raise ValueError(f"{market} calendar is only supported through {final.date()}")
+                    upper = min(final, upper)
                 cal = xcals.get_calendar(name, start=lower, end=upper)
             self._earliest_calendar_dates[market] = cal.bound_min()
             schedule = cal.schedule.copy()

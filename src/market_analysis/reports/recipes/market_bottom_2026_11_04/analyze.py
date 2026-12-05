@@ -3,16 +3,20 @@ from __future__ import annotations
 from market_analysis.storage import atomic_csv
 
 
-def main():
+from market_analysis.reports.recipe_replay import replay_job
+
+
+@replay_job('market-bottom-2026-11-04', 'output/runs/investment-research/2026-11-04_market_bottom_ai_trade_plan')
+def main(work):
     from market_analysis.paths import PROJECT_DIR
     import json
     import numpy as np
     import pandas as pd
 
     BASE = PROJECT_DIR
-    REPORT = BASE / "output/market_report_20261104_200201"
+    REPORT = BASE / "output/runs/market-report/market_report_20261104_200201"
     CACHE = BASE / "data/market_cache/yahoo"
-    OUT = PROJECT_DIR / "output/research/2026-11-04_market_bottom_ai_trade_plan"
+    OUT = work
     ASOF = pd.Timestamp("2026-11-03")
     manifest = json.loads((REPORT / "manifest.json").read_text())
     vals = pd.read_csv(REPORT / "valuations.csv").set_index("Symbol")

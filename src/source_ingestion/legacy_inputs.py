@@ -4,12 +4,19 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
+from urllib.parse import urlsplit
 
 from .records import SCHEMA_VERSION, deduplicate, parse_time, validate_capture
-from .sources import reddit, twitter
+from .evidence import social_record
 
 
 def load_capture(path, source, *, cutoff=None, through=None):
+    return select_window(read_capture(path, source), cutoff=cutoff, through=through)
+
+
+def read_capture(path, source):
+    """Normalize before HTML enrichment, filtering and ordinal manifest resolution."""
     path = Path(path)
     raw = json.loads(path.read_text(encoding="utf-8"))
     if isinstance(raw, dict) and "schema_version" in raw:
@@ -18,7 +25,7 @@ def load_capture(path, source, *, cutoff=None, through=None):
             raise ValueError("; ".join(errors))
         if raw.get("source_id") != source.id:
             raise ValueError(f"Capture source {raw.get('source_id')} does not match {source.id}")
-        capture = raw
+        capture = {**raw, "records": [social_record(r, source.kind, canonical=True) for r in raw["records"]]}
     else:
         if not source.supported:
             raise ValueError(
@@ -40,14 +47,13 @@ def load_capture(path, source, *, cutoff=None, through=None):
             raise ValueError("Expected JSON list or object")
         if isinstance(rows, dict):
             rows = [{**value, "url": value.get("url", key)} for key, value in rows.items()]
-        adapter = twitter if source.kind == "twitter" else reddit
         records = []
         excluded = {s.lower().lstrip("@") for s in source.options.get("exclude_authors", [])}
         exclusions = []
         for index, row in enumerate(rows, 1):
             if not isinstance(row, dict):
                 raise ValueError(f"Record {index} is not an object")
-            record = adapter.normalize(row)
+            record = social_record(row, source.kind)
             if not record["id"]:
                 raise ValueError(f"Record {index} has no stable post ID")
             record["legacy_index"] = index
@@ -79,16 +85,26 @@ def load_capture(path, source, *, cutoff=None, through=None):
             "legacy_metadata": metadata,
             "input_path": str(path.resolve()),
         }
+    if source.kind == "twitter":
+        expected = re.search(r"/(?:i/)?lists/(\d+)(?:/|$)", urlsplit(source.url).path)
+        captured = re.search(r"/(?:i/)?lists/(\d+)(?:/|$)", urlsplit(capture.get("source_url") or "").path)
+        if expected and captured and expected[1] != captured[1]:
+            raise ValueError("Capture belongs to a different Twitter list; select its own --source")
     if source.kind == "reddit" and source.options.get("subreddit"):
-        import re
 
         match = re.search(r"/r/([^/]+)/", capture.get("source_url", ""), re.I)
         if match and match.group(1).lower() != source.options["subreddit"].lower():
             raise ValueError("Capture belongs to a different subreddit; select its own --source")
-    return select_window(capture, cutoff=cutoff, through=through)
+    return capture
 
 
 def select_window(capture, *, cutoff=None, through=None):
+    stored_start, stored_end = capture.get("cutoff"), capture.get("through")
+    if cutoff and stored_start and parse_time(cutoff) < parse_time(stored_start):
+        raise ValueError("Requested cutoff precedes the stored capture window")
+    if through and stored_end and parse_time(through) > parse_time(stored_end):
+        raise ValueError("Requested through exceeds the stored capture window")
+    cutoff, through = cutoff or stored_start, through or stored_end
     if cutoff or through:
         lower, upper = parse_time(cutoff) if cutoff else None, parse_time(through) if through else None
         if lower and upper and lower >= upper:
@@ -104,10 +120,12 @@ def select_window(capture, *, cutoff=None, through=None):
             (kept if (not lower or instant > lower) and (not upper or instant <= upper) else excluded).append(
                 record
             )
+        outside = [record["id"] for record in excluded if stored_end and parse_time(record["published_at"]) > parse_time(stored_end)]
         capture = {
             **capture,
+            "outside_stored_end": sorted(set(capture.get("outside_stored_end", ())) | set(outside)),
             "records": kept,
-            "filtered_records": excluded,
+            "filtered_records": [*capture.get("filtered_records", []), *excluded],
             "cutoff": cutoff or capture.get("cutoff"),
             "through": through or capture.get("through"),
         }

@@ -66,6 +66,13 @@ class YahooProvider:
 
         return yahoo_valuation(self.yf, symbol, session=self.session)
 
+    def fundamentals(self, listing, datasets, settings, last_success):
+        from .fundamentals.yahoo import fetch_parts
+
+        with self.guard.job():
+            ticker = self.yf.Ticker(listing["symbol"], session=self.session)
+            return fetch_parts(ticker, listing, datasets, settings, last_success, self.guard.check)
+
     @network_job
     def lookup_crypto(self, query, count=25):
         """Resolve Yahoo's own crypto identifiers, including numeric suffixes."""
@@ -79,7 +86,7 @@ class YahooProvider:
         if expected_tz:
             cache = self.yf.cache.get_tz_cache()
             if cache.lookup(symbol) is None:
-                # Official US/HK exchange identity supplies a timezone hint.
+                # An official listing supplies a timezone hint.
                 # The chart response below must verify it; no price/identity
                 # field is inferred from this cache entry.
                 cache.store(symbol, expected_tz)
@@ -101,7 +108,7 @@ class YahooProvider:
 
     def configure_listing_timezones(self, rows):
         """Use only matching official listing records, never explicit guesses."""
-        from .listing_sources import SOURCES
+        from .listing_sources import MAINLAND_ETF_SOURCES, SOURCES
 
         self.listing_timezones = {
             row["symbol"]: MARKETS[row["market"]][1]
@@ -109,7 +116,10 @@ class YahooProvider:
             if row["market"] in SOURCES
             and any(record.get("symbol") == row["symbol"]
                     and record.get("market") == row["market"]
-                    and record.get("source") in SOURCES[row["market"]]
+                    and (record.get("source") in SOURCES[row["market"]]
+                         or (row.get("asset_type") == "etf" and record.get("kind") == "etf"
+                             and record.get("source")
+                             and record["source"] == MAINLAND_ETF_SOURCES.get(row["market"])))
                     for record in row.get("source_records", []))
         }
 
@@ -209,7 +219,9 @@ class YahooProvider:
                 if symbol in data.columns.get_level_values(0):
                     frame = data[symbol]
                     if "Close" in frame:
-                        result[symbol] = frame.dropna(subset=["Close"])
+                        has_action = (frame["Capital Gains"].fillna(0).ne(0)
+                                      if "Capital Gains" in frame else False)
+                        result[symbol] = frame.loc[frame["Close"].notna() | has_action]
             elif len(symbols) == 1 and "Close" in data:
                 result[symbol] = data
         return result

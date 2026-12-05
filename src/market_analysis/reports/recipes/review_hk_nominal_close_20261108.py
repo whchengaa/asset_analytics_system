@@ -27,7 +27,7 @@ def main():
     config = load_universe_config()
     now = utc_timestamp()
     settings = replace(report_config(config, root, now), data_mode="full_refresh", max_attempts=1)
-    output = root / "output/research/market_coverage" / ("hk_close_review_" + now.strftime("%Y%m%dT%H%M%S%fZ"))
+    output = root / "output/runs/market-coverage" / ("hk_close_review_" + now.strftime("%Y%m%dT%H%M%S%fZ"))
     registry_path = root / "data/universe/registry/latest.json"
     summary = {"started_at": now.isoformat(), "HTTP_requests": 0, "reviews": [], "skipped": []}
 

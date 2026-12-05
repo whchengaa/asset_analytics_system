@@ -2,12 +2,16 @@
 from __future__ import annotations
 
 
-def main():
+from market_analysis.reports.recipe_replay import replay_job
+
+
+@replay_job('alpha-2026-11-07', 'output/runs/investment-research/alpha_2026-11-07')
+def main(work):
     from market_analysis.paths import PROJECT_DIR, REPOSITORY_DIR
     import re, json, hashlib, subprocess, concurrent.futures
 
     ROOT = REPOSITORY_DIR
-    OUT = PROJECT_DIR / "output/research/alpha_2026-11-07"
+    OUT = work
     roots = [
         "tech_investment_tweets",
         "tech_investment_2_tweets",
@@ -34,7 +38,7 @@ def main():
         ]
     ]
     files += [ROOT / "宇十一pdf/sent to kindle/10倍股爆发扫描与计算系统.pdf"]
-    files += [PROJECT_DIR / "output/market_report_20261106_211428/market_report.pdf"]
+    files += [PROJECT_DIR / "output/runs/market-report/market_report_20261106_211428/market_report.pdf"]
 
     def extract(p):
         try:

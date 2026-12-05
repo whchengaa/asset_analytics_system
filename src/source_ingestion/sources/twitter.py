@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from ..records import clean_text, identity
+from ..records import clean_text, identity, parse_time
 
 
 def split_rendered(raw):
@@ -23,6 +23,19 @@ def split_rendered(raw):
     return "\n".join(lines[:quote]).strip(), "\n".join(lines[quote + 1 :]).strip()
 
 
+def verified_detail(proof, post_id, text, stamp):
+    try:
+        parse_time(stamp)
+    except (TypeError, ValueError):
+        return False
+    media_only = proof.get("body_evidence") == "loaded_media_only" and not text
+    return (bool(post_id) and proof.get("status") == "verified" and proof.get("basis") == "browser_detail"
+            and proof.get("matched_id") == post_id and proof.get("opening_matches") is True
+            and proof.get("expanded") is True and (bool(text.strip()) or media_only)
+            and (proof.get("opening_text_present") is not False or proof.get("body_evidence") in
+                 {"rendered_text", "loaded_media_only"}))
+
+
 def normalize(row):
     url = row.get("url") or row.get("sourceUrl") or row.get("href") or ""
     if url.startswith("/"):
@@ -35,7 +48,10 @@ def normalize(row):
     if row.get("fxtwitterText") and not row.get("verification"):
         text = expand_rendered_links(text, row["fxtwitterText"])
     fallback_quote = ""
-    if row.get("raw") or not text:
+    media_only = (row.get("verification") or {}).get("body_evidence") == "loaded_media_only" and row.get("fullText") == ""
+    if media_only:
+        text, text_key = "", "fullText"
+    elif (row.get("raw") and not row.get("fullText")) or not text:
         text, fallback_quote = split_rendered(
             row.get("raw") or row.get("detailRenderedText") or row.get("renderedText") or text
         )
@@ -48,6 +64,7 @@ def normalize(row):
             clean_text(row[k])
             for k in (
                 "fullQuoteText",
+                "quoteFullText",
                 "quoteText",
                 "quote_text",
                 "quoteTextVisible",
@@ -79,13 +96,13 @@ def normalize(row):
             "",
         )
     evidence = row.get("verification") or {}
-    verified = (
-        evidence.get("status") == "verified"
-        and evidence.get("basis") == "browser_detail"
-        and evidence.get("matched_id") == post_id
-        and evidence.get("opening_matches") is True
-        and evidence.get("expanded") is True
-    )
+    stamp = row.get("datetime") or row.get("datetime_utc") or row.get("listDatetime") or row.get("published_at")
+    verified = verified_detail(evidence, post_id, text, stamp)
+    quote_proof = row.get("quoteVerification") or quote_object.get("verification") or {"status": "unresolved"}
+    quoted_capture = row.get("quotedCapture") or {}
+    if quote_proof.get("status") == "verified" and not verified_detail(
+            quote_proof, identity(quote_url), quote_text, quoted_capture.get("datetime") or row.get("quoteDate")):
+        quote_proof = {**quote_proof, "status": "unresolved", "reason": "Quoted detail evidence is incomplete"}
     reason = (
         row.get("unresolved_reason")
         or evidence.get("reason")
@@ -120,18 +137,16 @@ def normalize(row):
     return {
         "id": post_id,
         "url": url,
-        "published_at": row.get("datetime")
-        or row.get("datetime_utc")
-        or row.get("listDatetime")
-        or row.get("published_at"),
+        "published_at": stamp,
         "author": row.get("author") or row.get("username") or row.get("handle") or "",
         "title": row.get("title", ""),
         "text": text,
         "text_origin": text_key,
         "quote": {
             "url": quote_url,
+            "published_at": quoted_capture.get("datetime") or row.get("quoteDate"),
             "text": quote_text,
-            "verification": row.get("quoteVerification") or {"status": "unresolved"},
+            "verification": quote_proof,
         },
         "nested_quotes": nested,
         "media": images,

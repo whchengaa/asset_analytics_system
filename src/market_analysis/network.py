@@ -27,6 +27,10 @@ class RequestBudgetExceeded(DownloadPaused):
     pass
 
 
+class YahooRedirectLimitExceeded(DownloadPaused):
+    """A single request exhausted the allowed redirect chain."""
+
+
 class NetworkGuard:
     def __init__(self, policy=None, root=None, *, clock=time.time, sleep=time.sleep, jitter=random.uniform):
         self.policy = policy or RateLimit()
@@ -118,6 +122,7 @@ class NetworkGuard:
                             until = max(until, parsedate_to_datetime(retry_after).timestamp())
                         except (ValueError, TypeError):
                             pass
+                until = max(until, state.get("cooldown_until", 0))
                 state.update(cooldown_until=until, rate_limit_strikes=strikes, last_block_status=status)
                 atomic_json(self.state_path, state)
             self.halted = DownloadPaused(
@@ -163,7 +168,7 @@ def guarded_session(guard):
                 if not location:
                     return response
                 if redirect == 5:
-                    raise DownloadPaused("Yahoo redirect limit exceeded")
+                    raise YahooRedirectLimitExceeded("Yahoo redirect limit exceeded")
                 url = urljoin(url, location)
                 kwargs.pop("params", None)
                 if response.status_code == 303 or (

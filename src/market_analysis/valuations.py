@@ -11,6 +11,7 @@ from filelock import FileLock
 from .provider import YahooProvider
 from .network import DownloadPaused
 from .utils import atomic_json
+from .storage import asset_lock
 from .calendars import utc_timestamp
 
 
@@ -197,13 +198,21 @@ def _load_valuations(instruments, config, root, now, provider, progress, require
                     raise
                 time.sleep(config.retry_delay * 2**attempt)
 
+    captures = []
+    by_symbol = {item.symbol: item for item in instruments}
+    archive_quotes = isinstance(provider, YahooProvider)
     with ThreadPoolExecutor(max_workers=config.download_threads) as executor:
         jobs = {executor.submit(fetch, symbol): symbol for symbol in pending}
         for future in as_completed(jobs):
             symbol = jobs[future]
             try:
                 payload = future.result()
-                atomic_json(root / f"{symbol}.json", payload)
+                if archive_quotes and by_symbol[symbol].market in {"US", "HK", "TW", "KR", "JP"}:
+                    from .fundamentals.research import listing_for, quote_capture
+
+                    captures.append(quote_capture(listing_for(by_symbol[symbol]), payload, utc_timestamp()))
+                with asset_lock(config.cache_dir):
+                    atomic_json(root / f"{symbol}.json", payload)
                 resolved[symbol] = payload
             except Exception as exc:
                 if symbol in cached:
@@ -214,6 +223,12 @@ def _load_valuations(instruments, config, root, now, provider, progress, require
                     }
                 else:
                     resolved[symbol] = {"status": "failed", "notes": str(exc)}
+    if captures:
+        from .fundamentals.store import Store
+
+        store = Store(config.cache_dir)
+        for offset in range(0, len(captures), 256):
+            store.publish("current-valuation-refresh", captures[offset:offset + 256])
     return resolved
 
 

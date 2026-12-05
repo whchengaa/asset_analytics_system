@@ -157,6 +157,20 @@ class HistoryReuseTests(unittest.TestCase):
         self.assertEqual(values, {"TEST": "America/New_York"})
         self.assertNotIn("GUESS", self.provider.listing_timezones)
 
+    def test_mainland_etf_timezone_hint_requires_the_matching_fund_directory(self):
+        sh_record = {"symbol": "510300.SS", "market": "SH", "kind": "etf", "source": "sse_etfs"}
+        sz_record = {"symbol": "159919.SZ", "market": "SZ", "kind": "etf", "source": "szse_etfs"}
+        self.provider.configure_listing_timezones([
+            {"symbol": "510300.SS", "market": "SH", "asset_type": "etf", "source_records": [sh_record]},
+            {"symbol": "159919.SZ", "market": "SZ", "asset_type": "etf", "source_records": [sz_record]},
+            {"symbol": "159915.SZ", "market": "SZ", "asset_type": "etf",
+             "source_records": [{**sz_record, "symbol": "159915.SZ", "source": "sse_etfs"}]},
+        ])
+        self.assertEqual(self.provider.listing_timezones, {
+            "510300.SS": "Asia/Shanghai",
+            "159919.SZ": "Asia/Shanghai",
+        })
+
     def test_conflicting_or_failed_chart_removes_unverified_timezone_hint(self):
         values = self.tz_cache()
         self.ticker.get_history_metadata.return_value["exchangeTimezoneName"] = "Asia/Tokyo"

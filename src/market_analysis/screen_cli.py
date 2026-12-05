@@ -1,6 +1,6 @@
-"""Offline metric and screening commands and the weekday/weekend profiles."""
+"""Offline metric, screening, and research commands."""
 from collections import Counter
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import json
 from pathlib import Path
 import re
@@ -14,14 +14,16 @@ from .feature_cache import FeatureCache, Target
 from .ingestion import cached_instrument
 from .level_screen import load_level_watchlist, run_level_screen
 from .market_caps import market_cap_frame
-from .metrics import BASE_METRICS, MARKET_CAP_USD, METRIC_VERSION, metric_definition
-from .paths import CONFIG_DIR, PROJECT_DIR, project_output
+from .metrics import BASE_METRICS, FUNDAMENTAL_METRICS, MARKET_CAP_USD, METRIC_VERSION, metric_definition
+from .paths import CONFIG_DIR, PROJECT_DIR, project_output, run_root, workflow_root
 from .screen_rules import load_screen, screen_results
 from .storage import atomic_csv
 from .utils import atomic_json
 from .workflows import load_config, load_rows
 
 SCREEN_DIR = CONFIG_DIR / "screens"
+WATCHLIST_PROFILE = "futu_ai_watchlist"
+UNIVERSE_PROFILE = "us_hk"
 
 
 def add_commands(commands):
@@ -31,8 +33,13 @@ def add_commands(commands):
     ):
         parser = commands.add_parser(name)
         parser.add_argument("action", choices=actions)
-        parser.add_argument("--profile", default="weekend" if name == "metrics" else None,
-                            help="Profile name from --profiles (default: weekday for levels, otherwise weekend)")
+        if name == "metrics":
+            profile_default, profile_help = UNIVERSE_PROFILE, f"default: {UNIVERSE_PROFILE}"
+        else:
+            profile_default = None
+            profile_help = f"default: {WATCHLIST_PROFILE} for levels and charting, otherwise {UNIVERSE_PROFILE}"
+        parser.add_argument("--profile", default=profile_default,
+                            help=f"Profile name from --profiles ({profile_help})")
         parser.add_argument("--profiles", type=Path, default=CONFIG_DIR / "research_profiles.toml")
         parser.add_argument("--as-of", help="Timezone-aware session cutoff")
         if name == "metrics":
@@ -42,12 +49,17 @@ def add_commands(commands):
             parser.add_argument("--symbol")
             parser.add_argument("--allow-stale", action="store_true")
             selection = parser.add_mutually_exclusive_group()
-            selection.add_argument("--symbols", nargs="+", help="Tickers to screen with a [levels] screen")
-            selection.add_argument("--watchlist", type=Path, help="JSON or CSV ticker list for a [levels] screen")
+            selection.add_argument("--symbols", nargs="+", help="Tickers for a price-history screen")
+            selection.add_argument("--watchlist", type=Path, help="Ticker list for a price-history screen")
+            parser.add_argument("--setup-sessions", type=int, help="Override the [candle_reversal] setup window")
             parser.add_argument("--charts", type=int, default=0, help="Chart the first N [levels] matches")
-            parser.add_argument("--run-dir", type=Path, help="Saved [levels] screen run for screen chart")
+            parser.add_argument("--run-dir", type=Path, help="Saved [levels] or [patterns] screen run")
             parser.add_argument("--output", type=Path, help="Landscape PDF path for screen chart")
-    parser = commands.add_parser("research", help="Run a weekday report or weekend price and screening workflow")
+            parser.add_argument("--universe-snapshot", type=Path, help="Saved listing selection for a [stage2] screen")
+            parser.add_argument("--supplemental-quotes", type=Path, help="Dated TradingView supplement for a [stage2] screen")
+            parser.add_argument("--rs-ratings", type=Path,
+                                help="Official IBD ratings CSV with symbol, session and rs_rating for a [stage2] screen")
+    parser = commands.add_parser("research", help="Run a watchlist report or a universe screening workflow")
     parser.add_argument("profile", help="Profile name from --profiles")
     parser.add_argument("--profiles", type=Path, default=CONFIG_DIR / "research_profiles.toml")
     parser.add_argument("--download", action="store_true", help="Run the corresponding price update explicitly")
@@ -65,10 +77,13 @@ def _profile(args):
     if not re.fullmatch(r"[a-zA-Z0-9_-]+", args.profile) or args.profile not in data:
         raise ValueError(f"Unknown research profile {args.profile!r}; choose from {', '.join(data)}")
     profile = data[args.profile]
-    unknown = set(profile) - {"watchlist", "registry", "report_config", "universe_config",
+    unknown = set(profile) - {"watchlist", "registry", "report_config", "universe_config", "feature_cache_scope",
                               "metric_workers", "batch_size", "chart_workers", "active_screens", "metrics"}
     if unknown:
         raise ValueError(f"Unknown profile settings: {sorted(unknown)}")
+    scope = profile.get("feature_cache_scope", args.profile)
+    if not isinstance(scope, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+", scope):
+        raise ValueError(f"Invalid feature cache scope: {scope!r}")
     return profile
 
 
@@ -117,7 +132,7 @@ def _build(args, profile, cache, requested):
         metrics.update(load_screen(_screen_path(name)).metrics)
     # Refresh only pinned/active metrics unless an experimental column is requested again.
     return cache.build(
-        _targets(profile, cache.prices), metrics - {MARKET_CAP_USD},
+        _targets(profile, cache.prices), metrics - {MARKET_CAP_USD, *FUNDAMENTAL_METRICS},
         workers=profile.get("metric_workers", 2), batch_size=profile.get("batch_size", 128),
         progress=lambda message: print(message, flush=True),
     )
@@ -130,6 +145,13 @@ def _export(screen, frame, manifest, allow_stale, config, *, symbol=None):
         frame = frame.loc[[symbol]]
     if MARKET_CAP_USD in screen.metrics:
         frame = frame.join(market_cap_frame(frame.index, config))
+    if set(screen.metrics) & FUNDAMENTAL_METRICS.keys():
+        from .fundamentals.research import ResearchFacts
+
+        cutoff = utc_timestamp(config.as_of)
+        facts = ResearchFacts(config.cache_dir, screen.metrics, cutoff, frame.index)
+        frame = facts.join(frame.copy(), cutoff)
+        manifest = {**manifest, "fundamentals_commits": facts.pinned, "fundamentals_as_of": cutoff.isoformat()}
     frame, matches, conditions = screen_results(screen, frame, allow_stale=allow_stale)
     for name in screen.metrics:
         if name == MARKET_CAP_USD:
@@ -137,6 +159,13 @@ def _export(screen, frame, manifest, allow_stale, config, *, symbol=None):
                 frame[name].isna() | (~frame["fundamental.status"].eq("fresh") & (not allow_stale)),
                 "available",
             )
+            frame[name + ".availability"] = reason
+            matches[name + ".availability"] = reason.reindex(matches.index)
+            continue
+        if name in FUNDAMENTAL_METRICS:
+            reason = frame[name + ".status"].replace({"fresh": "available"})
+            if allow_stale:
+                reason = reason.replace({"stale": "available"})
             frame[name + ".availability"] = reason
             matches[name + ".availability"] = reason.reindex(matches.index)
             continue
@@ -160,7 +189,7 @@ def _export(screen, frame, manifest, allow_stale, config, *, symbol=None):
             rhs = right.loc[symbol] if isinstance(right, pd.Series) else right
             print(f"{json.dumps(rule)} -> {status.loc[symbol]} (left={left.loc[symbol]}, right={rhs})")
         return
-    folder = PROJECT_DIR / "output/research/screens" / (
+    folder = run_root("screens", PROJECT_DIR) / (
         utc_timestamp().strftime("%Y%m%dT%H%M%S%fZ") + "_" + re.sub(r"[^a-zA-Z0-9_-]", "_", screen.name)
     )
     atomic_csv(frame.reset_index(), folder / "results.csv", index=False)
@@ -178,6 +207,70 @@ def _export(screen, frame, manifest, allow_stale, config, *, symbol=None):
     print(json.dumps({"output": str(folder), **payload["results"], "returned": len(matches)}, indent=2))
 
 
+
+def _render_book(args, manifest, destination, config):
+    from .level_chart_report import chart_saved_level_screen
+
+    if "candle_reversal" in manifest.get("screen", {}):
+        from .candle_reversal_report import report_candle_reversals
+
+        result = report_candle_reversals(args.run_dir, destination)
+    elif "patterns" in manifest.get("screen", {}):
+        from .pattern_chart_report import chart_saved_pattern_screen
+
+        result = chart_saved_pattern_screen(args.run_dir, destination, config)
+    elif "stage2" in manifest.get("screen", {}):
+        from .reports.us_stage2_book import chart_stage2_screen
+
+        result = chart_stage2_screen(args.run_dir, destination, config)
+    else:
+        result = chart_saved_level_screen(args.run_dir, destination, config)
+    return result
+
+
+def _managed_book(args, manifest, run_id, config):
+    from filelock import FileLock
+    from uuid import uuid4
+    from .assets import sha256
+    from .publications import publish_file
+
+    work = workflow_root("work", "screen-charts", PROJECT_DIR) / run_id
+    work.mkdir(parents=True, exist_ok=True)
+    with FileLock(str(work / ".render.lock")):
+        receipt = work / "rendered.json"
+        source_hash = sha256(args.run_dir / "run.json")
+        saved = json.loads(receipt.read_bytes()) if receipt.is_file() else {}
+        if saved.get("source_sha256") == source_hash:
+            for member, expected in manifest.get("output_sha256", {}).items():
+                name = Path(member)
+                if name.is_absolute() or ".." in name.parts or sha256(args.run_dir / name) != expected:
+                    raise ValueError(f"Archived screen input changed: {member}")
+            result = saved["result"]
+            if sha256(result["pdf"]) != saved["pdf_sha256"]:
+                raise ValueError("Saved chart book checksum mismatch")
+        else:
+            dest = work / (uuid4().hex + ".pdf")
+            result = _render_book(args, manifest, dest, config)
+            atomic_json(receipt, dict(result=result, source_sha256=source_hash, pdf_sha256=sha256(dest)))
+        session = manifest.get("expected_date") or manifest.get("session")
+        date_rule = "declared exchange session"
+        if not isinstance(session, str):
+            matches = pd.read_csv(args.run_dir / "matches.csv")
+            days = matches.get("expected_date", pd.Series(dtype=str)).dropna().unique()
+            if len(days) == 1:
+                session = str(days[0])
+            else:
+                if not manifest.get("as_of"):
+                    raise ValueError("This run lacks a dated session or cutoff. Use --output for a standalone book.")
+                session = utc_timestamp(manifest["as_of"]).tz_convert("Asia/Hong_Kong").date().isoformat()
+                date_rule = "multi-market edition at the Hong Kong decision cutoff"
+        name = manifest.get("screen", {}).get("name") or run_id
+        result["published_pdf"] = str(publish_file(result["pdf"], family="screens", title=name,
+                            edition=session, run_id=run_id, revise=True, root=PROJECT_DIR,
+                            provenance={"date_rule": date_rule, "manifest_sha256": source_hash}))
+        return result
+
+
 def run(args):
     if args.command == "metrics" and args.action == "list":
         for name in BASE_METRICS:
@@ -187,58 +280,123 @@ def run(args):
         print("sma_cross_FAST_above_SLOW, close_above_sma_N_COUNT, atr_N, prior_high_N,")
         print("return_N, up_days_N, green_candles_N, volume, volume_ratio_N (prefix daily. or weekly.)")
         print(f"{MARKET_CAP_USD} (current screens only)")
+        for name in FUNDAMENTAL_METRICS:
+            print(f"{name} (point-in-time dataset)")
         return 0
     if args.command == "screen":
+        stage2_inputs = (args.universe_snapshot, args.supplemental_quotes, args.rs_ratings)
         if args.action == "chart":
-            from .level_chart_report import chart_saved_level_screen
-
             if args.run_dir is None:
                 raise ValueError("--run-dir is required for screen chart")
-            args.profile = args.profile or "weekday"
+            args.profile = args.profile or WATCHLIST_PROFILE
             profile = _profile(args)
             config = load_config(_project_path(profile["report_config"]), data_mode="cache_only")
-            destination = (args.output or PROJECT_DIR / "output/pdf" / f"{args.run_dir.resolve().name}_charts.pdf")
-            print(json.dumps(chart_saved_level_screen(args.run_dir, destination, config), indent=2))
+            run_id = args.run_dir.resolve().name
+            manifest = json.loads((args.run_dir / "run.json").read_text())
+            if any(stage2_inputs):
+                raise ValueError("Stage 2 inputs are taken from the saved screen run when charting")
+            if args.setup_sessions is not None:
+                raise ValueError("--setup-sessions applies when evaluating a candle reversal screen")
+            result = (_render_book(args, manifest, args.output, config) if args.output is not None
+                      else _managed_book(args, manifest, run_id, config))
+            print(json.dumps(result, indent=2))
             return 0
         if not args.name:
             raise ValueError("--name is required for screen validate, run, and explain")
         if args.run_dir is not None or args.output is not None:
             raise ValueError("--run-dir and --output require screen chart")
         screen = load_screen(_screen_path(args.name))
+        if any(stage2_inputs) and (screen.stage2 is None or args.action == "validate"):
+            raise ValueError("Stage 2 input files require 'screen run' or 'screen explain' with a [stage2] screen")
+        if args.setup_sessions is not None:
+            if screen.candle_reversal is None:
+                raise ValueError("--setup-sessions requires a [candle_reversal] screen")
+            raw = {**screen.raw["candle_reversal"], "setup_sessions": args.setup_sessions}
+            screen = replace(screen, candle_reversal=type(screen.candle_reversal).from_config(raw),
+                             raw={**screen.raw, "candle_reversal": raw})
         if args.action == "validate":
             details = {"name": screen.name, "metrics": screen.metrics}
             if screen.levels is not None:
                 details["levels"] = asdict(screen.levels)
+            if screen.patterns is not None:
+                details["patterns"] = asdict(screen.patterns)
+            if screen.candle_reversal is not None:
+                details["candle_reversal"] = asdict(screen.candle_reversal)
+            if screen.stage2 is not None:
+                details["stage2"] = asdict(screen.stage2)
+            if screen.trader is not None:
+                details["trader"] = asdict(screen.trader)
             print(json.dumps(details, indent=2))
             return 0
         if args.action == "explain" and not args.symbol:
             raise ValueError("--symbol is required for screen explain")
-        if screen.levels is None and (args.symbols or args.watchlist or args.charts):
-            raise ValueError("--symbols, --watchlist and --charts require a [levels] screen")
+        if screen.levels is None and args.charts:
+            raise ValueError("--charts requires a [levels] screen; use 'screen chart' for patterns")
+        if screen.stage2 is not None and (args.symbols or args.watchlist):
+            raise ValueError("The Stage 2 screen ranks relative strength across the full universe. Use 'screen explain' for a ticker.")
+        if not any((screen.levels, screen.patterns, screen.candle_reversal)) and (args.symbols or args.watchlist):
+            raise ValueError("--symbols and --watchlist require a price-history screen")
         if args.as_of and MARKET_CAP_USD in screen.metrics:
             raise ValueError("Historical screens require point-in-time market caps; this metric is current only.")
-        args.profile = args.profile or ("weekday" if screen.levels is not None else "weekend")
+        args.profile = args.profile or (WATCHLIST_PROFILE if screen.levels is not None else UNIVERSE_PROFILE)
     profile = _profile(args)
     config = load_config(
         _project_path(profile["report_config"]), data_mode="cache_only", as_of=args.as_of,
     )
+    if args.command == "screen" and screen.trader is not None:
+        from .trader_screen import run_trader_screens
+
+        if args.allow_stale:
+            raise ValueError("Trader screens compare stocks as of one completed session")
+        run_trader_screens([screen], _profile_selection(profile), config, workers=profile.get("metric_workers", 2),
+                           symbol=args.symbol.strip().upper() if args.action == "explain" else None)
+        return 0
+    if args.command == "screen" and screen.stage2 is not None:
+        from .stage2_screen import listing_snapshot, run_stage2_screen
+
+        if args.allow_stale:
+            raise ValueError("Stage 2 requires the latest completed session at the specified cutoff")
+        rows, snapshot = (listing_snapshot(args.universe_snapshot) if args.universe_snapshot
+                          else (_profile_selection(profile), None))
+        run_stage2_screen(screen, rows, config, workers=profile.get("metric_workers", 2), snapshot=snapshot,
+                          quote_path=args.supplemental_quotes, rs_path=args.rs_ratings,
+                          symbol=args.symbol.strip().upper() if args.action == "explain" else None)
+        return 0
+    if args.command == "screen" and (screen.patterns is not None or screen.candle_reversal is not None):
+        if args.allow_stale:
+            raise ValueError("Use fresh inputs for candle reversals or set patterns.max_lag_sessions for pattern screens")
+        if args.symbols:
+            rows = [{"symbol": ticker} for ticker in args.symbols]
+        elif args.watchlist:
+            rows = load_level_watchlist(args.watchlist)
+        else:
+            rows = _profile_selection(profile, load_level_watchlist)
+        if screen.candle_reversal is not None:
+            from .candle_reversal import run_candle_reversal_screen as run_price_screen
+        else:
+            from .pattern_screen import run_pattern_screen as run_price_screen
+        run_price_screen(screen, rows, config,
+                           symbol=args.symbol.strip().upper() if args.action == "explain" else None,
+                           workers=profile.get("metric_workers", 2))
+        return 0
     if args.command == "screen" and screen.levels is not None:
         symbol = args.symbol.strip().upper() if args.action == "explain" else None
         if args.symbols:
             rows = [{"symbol": ticker} for ticker in args.symbols]
         elif args.watchlist:
             rows = load_level_watchlist(args.watchlist)
-        elif symbol is not None and args.profile == "weekday":
+        elif symbol is not None and args.profile == WATCHLIST_PROFILE:
             rows = [{"symbol": symbol}]
         else:
             rows = _profile_selection(profile, load_level_watchlist)
         run_level_screen(screen, rows, config, allow_stale=args.allow_stale, symbol=symbol, charts=args.charts,
                          workers=profile.get("metric_workers", 2))
         return 0
-    cache = FeatureCache(config, PROJECT_DIR / "data/feature_cache", args.profile, as_of=config.as_of)
+    scope = profile.get("feature_cache_scope", args.profile)
+    cache = FeatureCache(config, PROJECT_DIR / "data/feature_cache", scope, as_of=config.as_of)
     if args.command == "metrics":
-        if MARKET_CAP_USD in args.metric:
-            raise ValueError(f"{MARKET_CAP_USD} is joined during current screen runs.")
+        if set(args.metric) & {MARKET_CAP_USD, *FUNDAMENTAL_METRICS}:
+            raise ValueError("Fundamental metrics are joined during screen runs.")
         if args.action in {"build", "refresh"}:
             _, manifest = _build(args, profile, cache, args.metric)
         else:
@@ -257,11 +415,11 @@ def run(args):
         return 0
     if args.download and args.as_of:
         raise ValueError("--download requires a current run")
-    if args.profile == "weekday":
+    if args.profile == WATCHLIST_PROFILE:
         from .cli import main
 
         if args.screen:
-            raise ValueError("Use 'screen run --profile weekday' for watchlist screens")
+            raise ValueError(f"Use 'screen run --profile {WATCHLIST_PROFILE}' for watchlist screens")
         command = ["report", "--config", str(_project_path(profile["report_config"])),
                    "--watchlist", str(_project_path(profile["watchlist"])),
                    "--mode", "update" if args.download else "cache_only",
@@ -283,14 +441,36 @@ def run(args):
             settings, "update", budget_per_batch=True, fill_missing_history=True,
         )
         print(json.dumps({k: download_result.get(k) for k in ("summary", "stop_reason", "stop_detail")}))
-    frame, manifest = _build(args, profile, cache, (m for s in screens for m in s.metrics))
-    for screen in screens:
+    numeric = [screen for screen in screens if screen.rule is not None]
+    if numeric or not screens:
+        frame, manifest = _build(args, profile, cache, (metric for screen in numeric for metric in screen.metrics))
+        print(json.dumps({"metrics": manifest["coverage"], "generation": manifest["generation"]}, indent=2))
+    trader_screens = [screen for screen in screens if screen.trader is not None]
+    if trader_screens:
+        from .trader_screen import run_trader_screens
+
+        run_trader_screens(trader_screens, _profile_selection(profile), config, workers=profile.get("metric_workers", 2))
+    for screen in (screen for screen in screens if screen.trader is None):
         if screen.levels is not None:
             run_level_screen(screen, _profile_selection(profile, load_level_watchlist), config,
                              workers=profile.get("metric_workers", 2))
+        elif screen.patterns is not None:
+            from .pattern_screen import run_pattern_screen
+
+            run_pattern_screen(screen, _profile_selection(profile, load_level_watchlist), config,
+                               workers=profile.get("metric_workers", 2))
+        elif screen.candle_reversal is not None:
+            from .candle_reversal import run_candle_reversal_screen
+
+            run_candle_reversal_screen(screen, _profile_selection(profile, load_level_watchlist), config,
+                                       workers=profile.get("metric_workers", 2))
+        elif screen.stage2 is not None:
+            from .stage2_screen import run_stage2_screen
+
+            run_stage2_screen(screen, _profile_selection(profile), config,
+                              workers=profile.get("metric_workers", 2))
         else:
             _export(screen, frame, manifest, False, config)
-    print(json.dumps({"metrics": manifest["coverage"], "generation": manifest["generation"]}, indent=2))
     if download_result:
         return int(bool(
             download_result["stop_reason"] != "complete" or download_result["pending_backfills"]

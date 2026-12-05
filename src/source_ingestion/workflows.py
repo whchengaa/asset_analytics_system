@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .legacy_inputs import load_capture, select_window
+from .legacy_inputs import read_capture, select_window
 from .manifests import build_manifest, read_manifest
 from .markdown import render
 from .media import download_manifest
@@ -20,7 +20,7 @@ def prepare(source, input_path, *, manifest=None, cutoff=None, through=None, sav
         raise ValueError(
             f"{source.kind} capture/export remains the documented browser/editorial workflow; only shared media/OCR operations are implemented"
         )
-    capture = load_capture(input_path, source)
+    capture = read_capture(input_path, source)
     if saved_status_dir:
         if source.kind != "twitter":
             raise ValueError("Saved status HTML enrichment is only available for Twitter captures")
@@ -30,9 +30,10 @@ def prepare(source, input_path, *, manifest=None, cutoff=None, through=None, sav
     all_records = capture
     capture = select_window(capture, cutoff=cutoff, through=through)
     entries = read_manifest(manifest, source, all_records) if manifest else build_manifest(capture, source)
-    if manifest and (cutoff or through):
+    if manifest and capture.get("filtered_records"):
         selected = {r["id"] for r in capture["records"]}
-        entries = [e for e in entries if e["post_id"] in selected]
+        filtered = {r["id"] for r in capture["filtered_records"]} - selected
+        entries = [e for e in entries if e["post_id"] not in filtered]
     return capture, entries
 
 
@@ -52,7 +53,7 @@ def export(source, capture, entries, output, *, ocr=None):
     preflight = validate(capture, source, entries, ocr=ocr)
     if preflight["errors"]:
         raise ValueError("Export validation failed: " + "; ".join(preflight["errors"]))
-    text, stats = render(capture, source, entries, output, ocr)
+    text, stats = render(capture, source, entries, output, ocr, validation=preflight)
     atomic_write(output, text)
     result = validate(capture, source, entries, markdown=output, ocr=ocr)
     return {"markdown": str(output), **stats, **result}

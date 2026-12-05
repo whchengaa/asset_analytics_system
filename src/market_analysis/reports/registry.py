@@ -23,7 +23,8 @@ def run_recipe(name, arguments=()):
         result = module.main()
         from ..assets import consolidate_assets
 
-        consolidate_assets()
+        if name != "refresh_report_valuations":
+            consolidate_assets()
         return result if isinstance(result, int) else 0
     finally:
         sys.argv = before

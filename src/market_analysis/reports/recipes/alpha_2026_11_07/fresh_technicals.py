@@ -2,15 +2,18 @@
 import json
 import pandas as pd
 
-from market_analysis.paths import OUTPUT_DIR
 from market_analysis.prices import price_frame
 from market_analysis.screening import technical_metrics
 from market_analysis.storage import atomic_csv
 from market_analysis.utils import atomic_json
 
 
-def main():
-    folder = OUTPUT_DIR / "research/alpha_2026-11-07"
+from market_analysis.reports.recipe_replay import replay_job
+
+
+@replay_job('alpha-2026-11-07', 'output/runs/investment-research/alpha_2026-11-07')
+def main(work):
+    folder = work
     source = folder / "fresh"
     spy = price_frame(pd.read_csv(source / "SPY.csv", index_col=0, parse_dates=True)).Close
     rows = []

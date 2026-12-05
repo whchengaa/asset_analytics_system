@@ -1,0 +1,12 @@
+# US equity adaptation. The 13 prior completed weeks define a candidate range.
+# A chart boundary, confirmed touches, ATR trigger and reward/risk still need evaluation.
+name = "us_brandt_13w_range_watch"
+markets = ["US"]
+asset_types = ["stock"]
+
+[filter]
+all = [
+  { metric = { divide = [{ subtract = ["weekly.prior_high_13", "weekly.prior_low_13"] }, "weekly.prior_high_13"] }, between = [0.0, 0.15] },
+  { metric = "weekly.close", op = ">=", other_metric = "weekly.prior_low_13" },
+  { metric = "weekly.close", op = "<=", other_metric = "weekly.prior_high_13" },
+]

@@ -6,7 +6,7 @@ import json
 import re
 import time
 from pathlib import Path
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, replace
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import pandas as pd
 from .constants import MARKETS
@@ -14,6 +14,7 @@ from .cache import CacheStore
 from .provider import YahooProvider
 from .network import DownloadPaused
 from .utils import atomic_json
+from .storage import asset_lock
 from .calendars import utc_timestamp
 
 
@@ -27,6 +28,9 @@ class Instrument:
     category: str = ""
     metadata_note: str = ""
     metadata_error: str = ""
+
+    def frozen_identity(self):
+        return json.dumps(asdict(self), sort_keys=True, separators=(",", ":"))
 
     @property
     def timezone(self):
@@ -199,9 +203,12 @@ def resolve_watchlist(rows, config, provider=None, progress=print):
                 if payload.get("symbol") != symbol:
                     raise ValueError("Metadata symbol mismatch.")
                 cached = instrument_from_yahoo(symbol, row["category"], payload["yahoo"])
-                fresh = now - utc_timestamp(payload["fetched_at"]) < pd.Timedelta(
-                    days=config.metadata_refresh_days
-                )
+                age = now - utc_timestamp(payload["fetched_at"])
+                fresh = pd.Timedelta(0) <= age < pd.Timedelta(days=config.metadata_refresh_days)
+                if age < pd.Timedelta(0):
+                    cached = replace(cached, metadata_note="Instrument metadata was observed after the requested cutoff")
+                    refresh_age = utc_timestamp() - utc_timestamp(payload["fetched_at"])
+                    fresh = pd.Timedelta(0) <= refresh_age < pd.Timedelta(days=config.metadata_refresh_days)
             except (ValueError, KeyError, TypeError):
                 cached, fresh = None, False
         else:
@@ -240,7 +247,7 @@ def resolve_watchlist(rows, config, provider=None, progress=print):
                 try:
                     info = provider.describe(row["symbol"])
                     item = instrument_from_yahoo(row["symbol"], row["category"], info)
-                    return item, info
+                    return item, info, utc_timestamp()
                 except DownloadPaused:
                     raise
                 except Exception as exc:
@@ -255,7 +262,7 @@ def resolve_watchlist(rows, config, provider=None, progress=print):
                 row = jobs[future]
                 symbol = row["symbol"]
                 try:
-                    item, info = future.result()
+                    item, info, observed = future.result()
                     # Store just the descriptive fields, not the large info payload.
                     fields = [
                         "longName",
@@ -266,20 +273,16 @@ def resolve_watchlist(rows, config, provider=None, progress=print):
                         "exchangeTimezoneName",
                         "timezone",
                     ]
-                    atomic_json(
-                        root / f"{symbol}.json",
-                        {
-                            "symbol": symbol,
-                            "fetched_at": now.isoformat(),
+                    with asset_lock(config.cache_dir):
+                        atomic_json(root / f"{symbol}.json", {
+                            "symbol": symbol, "fetched_at": observed.isoformat(),
                             "yahoo": {key: info[key] for key in fields if key in info},
-                        },
-                    )
-                    resolved[symbol] = item
+                        })
+                    resolved[symbol] = (replace(item, metadata_note="Instrument metadata was observed after the requested cutoff")
+                                        if observed > now and config.as_of else item)
                 except DownloadPaused:
                     raise
                 except Exception as exc:
-                    from dataclasses import replace
-
                     if symbol in cached_values:
                         resolved[symbol] = replace(
                             cached_values[symbol],

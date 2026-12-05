@@ -1,0 +1,23 @@
+name = "Global holdings illustration"
+start = "2026-09-01"
+end = "2026-11-20"
+as_of = "2026-11-29T00:00:00Z"
+symbols = ["0700.HK", "SPY", "QQQ"]
+base_currency = "USD"
+benchmark = "SPY"
+benchmark_return_basis = "cash_total_return"
+capital = 100000
+allocation = 0.32
+max_positions = 3
+commission_bps = 1
+slippage_bps = 5
+entry = { metric = "daily.close", op = ">", value = 0 }
+exit = { metric = "daily.close", op = "<", value = 0 }
+
+[liquidity_scenario]
+impact_bps = 25
+max_participation = 0.01
+
+[instrument_models."0700.HK"]
+kind = "cash"
+quantity_step = 100

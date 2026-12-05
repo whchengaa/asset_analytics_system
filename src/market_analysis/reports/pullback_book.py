@@ -7,7 +7,7 @@ import hashlib
 import io
 import json
 import os
-from collections import Counter, defaultdict
+from collections import Counter
 from datetime import date
 from pathlib import Path
 from statistics import median
@@ -394,10 +394,11 @@ class Book:
                 W - 2 * M,
                 12,
             )
-        med = median(s["metrics"]["return_5"] for s in stocks)
+        returns = [s["metrics"]["return_5"] for s in stocks if "return_5" in s["metrics"]]
+        med = f"{median(returns):+.1f}%" if returns else "unavailable"
         above = sum(s["metrics"]["close"] > s["metrics"].get("sma_200", float("inf")) for s in stocks)
         y = self.para(
-            f"<b>Section snapshot</b> &nbsp; Median five-session return {med:+.1f}% &nbsp; | &nbsp; {above}/{len(stocks)} above the 200-day average",
+            f"<b>Section snapshot</b> &nbsp; Median five-session return {med} &nbsp; | &nbsp; {above}/{len(stocks)} above the 200-day average",
             M,
             y - 27,
             W - 2 * M,
@@ -437,6 +438,10 @@ class Book:
         bottom = top - height
         size = 10.5 if compact_note else 12
         leading = 13.1 if compact_note else 16.2
+        if s["rank"] is None:
+            self.para(f"<b>{safe(s['symbol'])} | Unrated</b><br/>{safe(s['ranking_reason'])}",
+                      x, top, width, size, leading, bottom=bottom)
+            return
         title = f'<b>{safe(s["symbol"])}  |  {s["grade"]}  {s["score"]}/100  |  #{s["rank"]}</b> <font color="{MUTED}">{safe(s["bias"])}</font>'
         y = self.para(title, x, top, width, size, leading, bottom=bottom)
         y = self.para(
@@ -676,6 +681,7 @@ def main():
     parser.add_argument("--data", type=Path, help="Screen data, required when computing ranks")
     parser.add_argument("--editorial", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--ranked-data", type=Path, help="Explicit ranked JSON input for replay or destination for computed ranks")
     parser.add_argument("--qa", type=Path, required=True)
     parser.add_argument("--top-count", type=int, default=20)
     parser.add_argument("--selected-only", action="store_true")
@@ -692,16 +698,19 @@ def main():
     pdfmetrics.registerFontFamily("Body", normal="Body", bold="Bold", italic="Body", boldItalic="Bold")
     manifest = json.loads(args.manifest.read_text())
     ed = json.loads(args.editorial.read_text())
-    rank_path = args.editorial.with_name("ranked_tickers.json")
+    rank_path = args.ranked_data or args.output / "ranked_tickers.json"
+    if args.rank_order and args.ranked_data is None and not rank_path.exists():
+        rank_path = args.editorial.with_name("ranked_tickers.json")
     if args.rank_order:
         records = json.loads(rank_path.read_text())["records"]
     else:
-        records, top = score_records(json.loads(args.data.read_text()), ed)
-    if not 1 <= args.top_count <= len(records):
-        parser.error(f"--top-count must be between 1 and {len(records)}")
+        records, top = score_records(json.loads(args.data.read_text()), ed, manifest_path=args.manifest)
+    ranked = [stock for stock in records if stock["rank"] is not None]
+    if not 1 <= args.top_count <= len(ranked):
+        parser.error(f"--top-count must be between 1 and {len(ranked)}")
     if not args.rank_order:
         atomic_json(rank_path, {"records": records, "top20": [s["symbol"] for s in top]})
-    top = sorted(records, key=lambda stock: stock["rank"])[: args.top_count]
+    top = sorted(ranked, key=lambda stock: stock["rank"])[: args.top_count]
     source = PdfReader(args.source)
     if hashlib.sha256(args.source.read_bytes()).hexdigest() != manifest["sha256"]:
         raise ValueError("Source PDF revision mismatch")

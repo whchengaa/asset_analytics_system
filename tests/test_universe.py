@@ -23,8 +23,11 @@ from market_analysis.config import ReportConfig
 from market_analysis.engine import MarketReport
 from market_analysis.ingestion import run_ingestion, validate_item
 from market_analysis.instruments import Instrument
-from market_analysis.listing_sources import parse_us, parse_hk, parse_sse, load_listings, classify_us
+from market_analysis.listing_sources import (
+    URLS, classify_us, load_listings, parse_hk, parse_sse, parse_sse_etfs, parse_szse_etfs, parse_us,
+)
 from market_analysis.network import NetworkGuard, DownloadPaused, RequestBudgetExceeded, guarded_session
+from market_analysis.paths import CONFIG_DIR
 from market_analysis.provider import YahooProvider
 from market_analysis.prices import normalise_daily
 from market_analysis.stocks import update_stocks
@@ -48,6 +51,24 @@ def bars(start="2016-01-01", end="2026-11-07"):
         },
         index=index,
     ).rename_axis("Date")
+
+
+def listing_workbook(values):
+    xml = '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+    for i, row in enumerate(values, 1):
+        xml += (
+            "<row>"
+            + "".join(
+                f'<c r="{chr(65 + j)}{i}" t="inlineStr"><is><t>{value}</t></is></c>'
+                for j, value in enumerate(row)
+            )
+            + "</row>"
+        )
+    xml += "</sheetData></worksheet>"
+    stream = BytesIO()
+    with zipfile.ZipFile(stream, "w") as book:
+        book.writestr("xl/worksheets/sheet1.xml", xml)
+    return stream.getvalue()
 
 
 class FakeProvider:
@@ -136,7 +157,7 @@ class UniverseTests(unittest.TestCase):
         self.assertEqual(update_stocks(config, **options), 0)
         self.assertEqual(calls, [("price", "AAA"), ("valuation", "AAA")])
         self.assertTrue(json.loads(registry.read_text())["records"]["QQQ"]["selected"])
-        coverage = sorted(self.root.glob("output/research/market_coverage/*_stocks/coverage.csv"))[-1]
+        coverage = sorted(self.root.glob("output/runs/market-coverage/*_stocks/coverage.csv"))[-1]
         result = pd.read_csv(coverage).iloc[0]
         self.assertEqual(result["Price Status"], "fresh")
         self.assertEqual(result["fundamental.market_cap_usd"], 750_000_000)
@@ -159,7 +180,7 @@ class UniverseTests(unittest.TestCase):
                 return {"market_cap": 750_000_000, "market_cap_currency": "USD"}
 
         self.assertEqual(update_stocks(config, root=self.root, provider_factory=StockProvider, progress=None), 1)
-        path = next(self.root.glob("output/research/market_coverage/*_stocks/run.json"))
+        path = next(self.root.glob("output/runs/market-coverage/*_stocks/run.json"))
         result = json.loads(path.read_text())
         self.assertIn("Three consecutive instrument failures", result["price_stop_detail"])
         self.assertIsNone(result["stop_detail"])
@@ -220,6 +241,40 @@ class UniverseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Incomplete"):
             parse_sse(json.dumps(response).encode(), "sse_main_b")
 
+    def test_mainland_etf_groups_select_active_and_money_market_funds(self):
+        config = load_universe_config(CONFIG_DIR / "universe_shanghai_shenzhen_stocks_etfs.toml",
+                                      groups=["sh_etfs", "sz_etfs"])
+        sse = {"pageHelp": {"total": 2, "pageCount": 1, "pageNo": 1}, "result": [
+            {"fundCode": "581000", "secNameFull": "大盘成长主动ETF摩根", "fundType": "00",
+             "etfApType": "1", "subClass": "03", "listingDate": "20261123"},
+            {"fundCode": "511990", "secNameFull": "华宝添益ETF", "fundType": "00",
+             "etfApType": "0", "subClass": "05", "listingDate": "20130128"},
+        ]}
+        szse = listing_workbook([
+            ["基金代码", "基金简称", "基金类别", "投资类别", "上市日期"],
+            ["158000", "港股通金融ETF鹏华", "ETF", "股票基金", "2026-08-26"],
+        ])
+        fixtures = {URLS["sse_etfs"]: json.dumps(sse).encode(), URLS["szse_etfs"]: szse}
+        payload = select_universe(config, root=self.root, refresh=True, fetch=fixtures.__getitem__)
+        self.assertEqual({source["source"] for source in payload["sources"]}, {"sse_etfs", "szse_etfs"})
+        self.assertEqual(
+            [(row["symbol"], row["market"], row["asset_type"], row["groups"], row["source_records"][0]["currency"])
+             for row in payload["selection"]],
+            [("158000.SZ", "SZ", "etf", ["sz_etfs"], "CNY"), ("511990.SS", "SH", "etf", ["sh_etfs"], "CNY"),
+             ("581000.SS", "SH", "etf", ["sh_etfs"], "CNY")],
+        )
+        self.assertTrue(payload["selection"][-1]["source_records"][0]["active"])
+        self.assertEqual(payload, select_universe(config, root=self.root))
+
+    def test_mainland_etf_adapters_reject_partial_and_wrong_category_directories(self):
+        with self.assertRaisesRegex(ValueError, "Incomplete sse_etfs"):
+            parse_sse_etfs(b'{"pageHelp":{"total":2,"pageCount":2,"pageNo":1},"result":[]}')
+        with self.assertRaisesRegex(ValueError, "Unexpected fund type in szse_etfs"):
+            parse_szse_etfs(listing_workbook([
+                ["基金代码", "基金简称", "基金类别", "投资类别", "上市日期"],
+                ["160000", "其他基金", "LOF", "股票基金", "2026-08-26"],
+            ]))
+
     def test_us_directory_filters_and_keeps_share_class_mapping(self):
         content = b"ACT Symbol|Security Name|Exchange|CQS Symbol|ETF|Round Lot Size|Test Issue|NASDAQ Symbol\nBRK.B|Berkshire Common Stock|N|BRK.B|N|100|N|BRK.B\nTEST|Test Common Stock|N|TEST|N|100|Y|TEST\nFUND|Fund ETF|P|FUND|Y|100|N|FUND\nWARR|Example Warrants|N|WARR|N|100|N|WARR\nFile Creation Time: today|||||||\n"
         rows = parse_us(content, "other")
@@ -238,21 +293,7 @@ class UniverseTests(unittest.TestCase):
             ["02998", "GOLDENPOWER-4K", "Equity", "Equity Securities (Main Board)"],
             ["03919", "GOLDENPOWER-2K", "Equity", "Equity Securities (Main Board)"],
         ]
-        xml = '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
-        for i, row in enumerate(values, 1):
-            xml += (
-                "<row>"
-                + "".join(
-                    f'<c r="{chr(65 + j)}{i}" t="inlineStr"><is><t>{value}</t></is></c>'
-                    for j, value in enumerate(row)
-                )
-                + "</row>"
-            )
-        xml += "</sheetData></worksheet>"
-        stream = BytesIO()
-        with zipfile.ZipFile(stream, "w") as book:
-            book.writestr("xl/worksheets/sheet1.xml", xml)
-        rows = parse_hk(stream.getvalue())
+        rows = parse_hk(listing_workbook(values))
         self.assertEqual(
             [(r["symbol"], r["kind"]) for r in rows],
             [("0700.HK", "equity"), ("2800.HK", "etf"), ("12345.HK", "excluded"),
@@ -822,6 +863,29 @@ class UniverseTests(unittest.TestCase):
             validate_item({**row, "source_records": []}, item)
         with self.assertRaises(ValueError):
             validate_item(row, replace(item, name="An unrelated company"))
+
+    def test_mainland_etf_conflict_requires_matching_official_fund_directory(self):
+        cases = (
+            ("511990.SS", "Hwabao WP Listed MMKt A", "SH", "SSE", "sse_etfs"),
+            ("159919.SZ", "Harvest SZSE 300 Index Fund", "SZ", "SZSE", "szse_etfs"),
+        )
+        for symbol, name, market, exchange, source in cases:
+            with self.subTest(market=market):
+                item = Instrument(symbol, name, market, "CNY", "stock")
+                official = dict(symbol=symbol, market=market, exchange=exchange, source=source,
+                                kind="etf", currency="CNY")
+                row = dict(symbol=symbol, market=market, asset_type="etf", source_records=[official])
+                resolved = validate_item(row, item)
+                self.assertEqual(resolved.asset_type, "etf")
+                self.assertIn("official exchange directory", resolved.metadata_note)
+                for key, wrong_value in (
+                    ("source", "explicit"), ("market", "HK"), ("symbol", "000001.SZ"),
+                    ("exchange", "HKEX"), ("kind", "equity"), ("currency", "USD"),
+                ):
+                    with self.subTest(key=key), self.assertRaises(ValueError):
+                        validate_item({**row, "source_records": [{**official, key: wrong_value}]}, item)
+                with self.assertRaises(ValueError):
+                    validate_item(row, replace(item, currency="USD"))
 
     def test_quarantine_warning_survives_reload_filters_asof_and_clears_when_restored(self):
         item = Instrument("BTC-USD", "Bitcoin", "CRYPTO", "USD", "crypto")

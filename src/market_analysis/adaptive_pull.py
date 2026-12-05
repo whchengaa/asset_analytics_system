@@ -16,7 +16,7 @@ from .backfill import run_full_backfill
 from .calendars import utc_timestamp
 from .cli import main as market_analysis
 from .network import NetworkGuard
-from .paths import PROJECT_DIR
+from .paths import PROJECT_DIR, run_root
 from .provider import YahooProvider
 from .stocks import update_stocks
 from .universe_config import load_universe_config
@@ -33,7 +33,7 @@ def run(config_path, profile, *, resume_fundamentals=False, internal_cache_dir=N
     if settings.registry_name != profile:
         raise ValueError("Use the research profile matching the universe registry")
     registry = settings.registry_path(root)
-    coverage = root / "output/research/market_coverage"
+    coverage = run_root("market-coverage", root)
     status_path = coverage / f"{profile}_pull_{utc_timestamp().strftime('%Y%m%dT%H%M%S%fZ')}" / "status.json"
     state = {"profile": profile, "pid": os.getpid(), "attempts": []}
     policy = settings.rate_limit

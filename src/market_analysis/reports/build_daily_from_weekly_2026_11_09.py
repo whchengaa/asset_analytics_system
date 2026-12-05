@@ -10,7 +10,6 @@ import html
 import json
 import os
 from pathlib import Path
-import re
 
 from PIL import Image as PILImage
 from pypdf import PdfReader
@@ -28,12 +27,9 @@ from market_analysis.utils import atomic_json
 from .weekly_cached_content_2026_11_08 import ref, p
 from .build_weekly_cached_2026_11_08 import atomic_text, md_to_rich
 
-WEEKLY = PROJECT_DIR / "output/weekly/2026-11-08"
-INPUT_PDF = PROJECT_DIR / "output/reports/weekly_watchlist_review_2026-11-08.pdf"
-TEMPLATE_MD = PROJECT_DIR / "output/reports/markdown/daily_market_report_2026-11-05.md"
-WORK = PROJECT_DIR / "output/daily/2026-11-09"
-PDF = PROJECT_DIR / "output/reports/daily_market_report_2026-11-09.pdf"
-MD = PROJECT_DIR / "output/reports/markdown/daily_market_report_2026-11-09.md"
+WEEKLY = PROJECT_DIR / "output/runs/weekly/2026-11-08"
+INPUT_PDF = PROJECT_DIR / "output/runs/published-sources/reports/weekly_watchlist_review_2026-11-08.pdf"
+TEMPLATE_MD = PROJECT_DIR / "output/runs/published-sources/markdown/daily_market_report_2026-11-05.md"
 
 DRIVERS = [
     p("**1. Positioning after the selloff.** Ren cites **$57B** of estimated leveraged-ETF selling and a **5% one-day reduction in hedge-fund net bets**. He says positioning may be nearer a bottom, while explicitly cautioning against an immediate Monday V-shaped recovery. These are the author's flow estimates and interpretation.", "flow"),
@@ -141,15 +137,29 @@ METHODS = [
     "**Prices and chart cutoffs:** All calculations reuse the weekly report's frozen metrics. Common returns are October 30→November 5; they are four US sessions, not a completed five-session week. FSLR, APP and ASTS have November 6 price updates; the other seven ticker prices end November 5. All ten black charts end November 5. A latest-session change is shown only against its printed date; it must not be read as a live Monday move. No shared cache was refreshed or chart replotted.",
     "**Figures and source boundaries:** Financial results, estimates, valuations, targets and policy reports remain attributed claims. The $1T annualized capex / ≥$200B ecosystem ARR comparison in the weekly report concerns different aggregates. Subscriber previews, secondhand positions and anonymous financing claims retain their qualifications. Category context does not establish a company-specific revenue effect. Source-listed event dates have not been independently refreshed.",
     "**Direction and technical framework:** Citrini receives the main fundamental weight; 投資唔講廢話's technical framework is kept in Chinese. Cached below/above-MA50 observations are calculations inherited from the weekly review, not source-issued signals. QQQ 660/702/638 are Gaetano's references; the S&P 7,240 reference is an index level and not a SPY price. Unlike older daily reports, no assistant conviction score, likelihood, market judgment or new entry/failure level is added. Missing source levels remain unavailable.",
-    "**Watchlist and construction:** The ten-item order organizes author coverage and near-session catalysts; it is not an expected-return ranking or a list of ten unconditional long positions. CEG/ASTS are event watches; CRWV is a next-day financing/event watch; IREN includes an explicitly secondhand short view. The personal watchlist is untouched. Each ticker's chart is immediately below its heading. Working inputs, chart hashes, the weekly PDF hash and output checks are saved in output/daily/2026-11-09/.",
+    "**Watchlist and construction:** The ten-item order organizes author coverage and near-session catalysts; it is not an expected-return ranking or a list of ten unconditional long positions. CEG/ASTS are event watches; CRWV is a next-day financing/event watch; IREN includes an explicitly secondhand short view. The personal watchlist is untouched. Each ticker's chart is immediately below its heading. Working inputs, chart hashes, the weekly PDF hash and output checks are saved in output/runs/daily/2026-11-09/.",
 ]
 
 
-def build():
+from market_analysis.reports.recipe_replay import publish_recipe, replay_job
+
+
+@replay_job('daily-2026-11-09', 'output/runs/daily/2026-11-09')
+def build(work):
+    WORK = work
+    PDF = work / "daily_market_report_2026-11-09.pdf"
+    MD = work / "daily_market_report_2026-11-09.md"
     WORK.mkdir(parents=True, exist_ok=True)
     PDF.parent.mkdir(parents=True, exist_ok=True)
     metrics = {x["symbol"]: x for x in json.loads((WEEKLY/"metrics.json").read_text())}
     charts = json.loads((WEEKLY/"reused_charts.json").read_text())
+    for chart in charts.values():
+        image = Path(chart["image"])
+        if image.parent.name == "charts":
+            image = PROJECT_DIR / "output/runs/market-report" / Path(*image.parts[-3:])
+        else:
+            image = WEEKLY / "reused_chart_panels" / image.name
+        chart["image"] = str(image)
     reader = PdfReader(INPUT_PDF)
     weekly_text = "\n\n".join(page.extract_text() or "" for page in reader.pages)
     atomic_text(WORK/"weekly_report_extracted.txt", weekly_text)
@@ -157,7 +167,7 @@ def build():
     for ticker in TICKERS:
         chart=charts[ticker["symbol"]]
         assert chart["theme"]=="black"
-        assert hashlib.sha256(Path(chart["image"]).read_bytes()).hexdigest()==chart["sha256"]
+        assert hashlib.sha256(Path(chart["image"]).read_bytes()).hexdigest() == chart["sha256"]
 
     pdfmetrics.registerFont(TTFont("ArialU", "/System/Library/Fonts/Supplemental/Arial Unicode.ttf"))
     pdfmetrics.registerFont(TTFont("ArialBold", "/System/Library/Fonts/Supplemental/Arial Bold.ttf"))
@@ -243,6 +253,9 @@ def build():
     })
     print("PDF",PDF,"bytes",PDF.stat().st_size,flush=True)
     print("MD",MD,"bytes",MD.stat().st_size,flush=True)
+
+    for artifact in (PDF, MD):
+        print(publish_recipe(work, artifact, family="daily", edition="2026-11-09", title="daily-market-report"))
 
 
 if __name__=="__main__":build()

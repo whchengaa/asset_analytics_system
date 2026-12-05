@@ -1,0 +1,8 @@
+name = "Upward next-fiscal-year EPS revisions"
+markets = ["US", "HK", "TW", "KR", "JP"]
+asset_types = ["stock", "equity"]
+
+[filter]
+metric = "fundamental.eps_revision_30d"
+op = ">"
+value = 0.0

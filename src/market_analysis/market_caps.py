@@ -1,4 +1,7 @@
 """Current cached market caps converted with completed Yahoo FX observations."""
+from datetime import date
+import math
+
 import pandas as pd
 
 from .cache import CacheStore
@@ -19,9 +22,46 @@ def usd_fx_rate(currency, item, quote):
     """Return currency units per USD using the identity and orientation of a cached route."""
     inverse = currency in INVERSE_USD_QUOTES
     value = positive_number(quote)
-    if item.market != "FX" or item.currency != ("USD" if inverse else currency) or value is None:
+    if (item.symbol != USD_FX_SYMBOLS.get(currency) or item.market != "FX"
+            or item.currency != ("USD" if inverse else currency) or value is None):
         return None
     return positive_number(1 / value) if inverse else value
+
+
+def convert_to_usd(amount, currency, *, fx_currency, fx_symbol, units_per_usd, observed_on, expected_on):
+    """Convert a nonnegative local amount. Rates use local currency units per USD.
+
+    A stale quote can support an explicitly stale valuation display. Ranking
+    callers must require fresh or not_required status.
+    """
+    if isinstance(amount, bool):
+        return None, "invalid_amount"
+    try:
+        amount = float(amount)
+    except (ValueError, TypeError, OverflowError):
+        return None, "invalid_amount"
+    if not math.isfinite(amount) or amount < 0:
+        return None, "invalid_amount"
+    if currency == "USD":
+        return amount, "not_required"
+    if currency not in USD_FX_SYMBOLS:
+        return None, "unsupported_currency"
+    if fx_currency != currency or fx_symbol != USD_FX_SYMBOLS[currency]:
+        return None, "missing_fx_route"
+    rate = positive_number(units_per_usd)
+    if rate is None or not observed_on or not expected_on:
+        return None, "missing_fx"
+    try:
+        observed = date.fromisoformat(str(observed_on))
+        expected = date.fromisoformat(str(expected_on))
+    except ValueError:
+        return None, "invalid_fx_date"
+    if observed > expected:
+        return None, "future_fx"
+    converted = amount / rate
+    if not math.isfinite(converted):
+        return None, "invalid_usd_amount"
+    return converted, "fresh" if observed == expected else "stale"
 
 
 def _fx_quote(currency, cache, expected):
@@ -66,13 +106,13 @@ def market_cap_frame(symbols, config, *, now=None, snapshots=None, frozen_quotes
             "fundamental.fx_symbol": None,
             "fundamental.fx_date": None,
             "fundamental.fx_rate": None,
+            "fundamental.fx_status": "not_required" if currency == "USD" else "unavailable",
             MARKET_CAP_USD: None,
             "fundamental.status": "missing",
             "fundamental.reason": "missing_market_cap",
         }
         if session_states is not None:
             row.update({"fundamental." + k: v for k, v in session_states[symbol].items()})
-            row["fundamental.fx_status"] = "not_required" if currency == "USD" else "unavailable"
         rows.append(row)
         if snapshot.get("status") == "failed":
             row.update({"fundamental.status": "failed", "fundamental.reason": "valuation_fetch_failed"})
@@ -88,8 +128,7 @@ def market_cap_frame(symbols, config, *, now=None, snapshots=None, frozen_quotes
         except (ValueError, TypeError, KeyError):
             row["fundamental.reason"] = "invalid_snapshot_time"
             continue
-        fx_stale = False
-        rate = 1.0
+        fx_symbol, fx_date, rate = None, None, None
         if currency != "USD":
             if currency not in quotes:
                 quotes[currency] = (_fx_quote(currency, cache, expected_fx) if frozen_quotes is None
@@ -97,16 +136,14 @@ def market_cap_frame(symbols, config, *, now=None, snapshots=None, frozen_quotes
             fx_symbol, fx_date, rate = quotes[currency]
             row.update({"fundamental.fx_symbol": fx_symbol, "fundamental.fx_date": fx_date,
                         "fundamental.fx_rate": rate})
-            if rate is None:
-                row["fundamental.reason"] = "missing_fx" if fx_symbol else "unsupported_cap_currency"
-                continue
-            fx_stale = fx_date != str(expected_fx.date())
-            if session_states is not None:
-                row["fundamental.fx_status"] = "stale" if fx_stale else "fresh"
-        usd_cap = positive_number(cap / rate)
+        usd_cap, fx_status = convert_to_usd(cap, currency, fx_currency=currency, fx_symbol=fx_symbol,
+                                            units_per_usd=rate, observed_on=fx_date, expected_on=str(expected_fx.date()))
+        row["fundamental.fx_status"] = fx_status
         if usd_cap is None:
-            row["fundamental.reason"] = "invalid_usd_market_cap"
+            row["fundamental.reason"] = {"missing_fx_route": "missing_fx",
+                                         "unsupported_currency": "unsupported_cap_currency"}.get(fx_status, fx_status)
             continue
+        fx_stale = fx_status == "stale"
         if session_states is not None:
             session = session_states[symbol]
             cap_status = session["cap_status"]

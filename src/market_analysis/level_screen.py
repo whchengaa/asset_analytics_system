@@ -18,16 +18,15 @@ from .assets import sha256
 from .cache import CacheStore
 from .calendars import MarketClock, utc_timestamp
 from .constants import MARKETS, YIELD_SYMBOLS
-from .feature_cache import source_signature
+from .screen_history import SYMBOL, daily_prices, frozen_instrument
 from .ingestion import cached_instrument
 from .levels import LEVEL_VERSION, PriceLevel, scan_levels
-from .paths import PROJECT_DIR
-from .prices import covered_price_bars, moving_average, repair_split_prices
+from .paths import PROJECT_DIR, run_root
+from .prices import moving_average
 from .storage import atomic_csv
 from .utils import atomic_json
 from .zones import PriceZone, ZONE_VERSION, scan_zones
 
-SYMBOL = re.compile(r"[A-Z0-9^][A-Z0-9.^=\-]*")
 
 
 def load_level_watchlist(path):
@@ -74,22 +73,6 @@ def _selection(rows):
     return list(deduplicated.values()), requested
 
 
-def _daily_prices(store, clock, item, expected):
-    signature = source_signature(store, item.symbol)
-    raw, metadata = store.load(item)
-    if source_signature(store, item.symbol) != signature:
-        raise ValueError("Cached prices changed while being read; rerun the screen")
-    if raw is None:
-        return pd.DataFrame(), pd.DatetimeIndex([]), None, 0
-    raw = raw.loc[raw.index <= expected]
-    if raw.empty:
-        return raw, pd.DatetimeIndex([]), metadata["sha256"], 0
-    repaired, _ = repair_split_prices(raw)
-    bars, gaps = covered_price_bars(repaired, item, clock, store.config.price_basis, "daily")
-    contiguous = bars.loc[bars.index > gaps[-1]] if len(gaps) else bars
-    return contiguous, gaps, metadata["sha256"], len(bars)
-
-
 def _zone_rank(distance, touch_count, last_touch):
     return distance, -touch_count, -int(last_touch.replace("-", ""))
 
@@ -122,7 +105,7 @@ def _scan_ticker(screen, target, store, clock, expected_dates, allow_stale):
         if item.symbol != symbol:
             return {**row, "reason": "cached_symbol_mismatch", "price_status": "failed"}, []
         asset_type = "stock" if item.asset_type == "equity" else item.asset_type
-        row.update(market=item.market, asset_type=asset_type, currency=item.currency)
+        row.update(market=item.market, asset_type=asset_type, currency=item.currency, source_identity=item.frozen_identity())
         if item.market not in MARKETS:
             return {**row, "reason": "unsupported_market"}, []
         if target.get("market") and target["market"].upper() != item.market:
@@ -134,8 +117,10 @@ def _scan_ticker(screen, target, store, clock, expected_dates, allow_stale):
             expected_dates[item.market] = clock.latest_completed(item.market)
         expected = expected_dates[item.market]
         row["expected_date"] = expected.date().isoformat()
-        bars, gaps, digest, observed = _daily_prices(store, clock, item, expected)
-        row.update(source_sha256=digest, observed_sessions=observed, contiguous_sessions=len(bars),
+        history = daily_prices(store, clock, item, expected)
+        bars, gaps = history.bars, history.gaps
+        row.update(source_sha256=history.digest, source_observed_at=history.observed_at,
+                   observed_sessions=history.observed_sessions, contiguous_sessions=len(bars),
                    history_gaps=len(gaps), last_gap_date=gaps[-1].date().isoformat() if len(gaps) else None)
         if bars.empty:
             return {**row, "reason": "no_completed_bars", "price_status": "missing"}, []
@@ -199,14 +184,11 @@ def render_level_chart(folder, store, clock, row, levels, settings, *, pdf=None)
     """Draw every matched level from a screen and optionally add a vector PDF page."""
     from .charts import plot_research_period, plotting
 
-    item = cached_instrument(row["symbol"], store)
-    if item is None or item.symbol != row["symbol"]:
-        raise ValueError(f"Cached identity changed before charting {row['symbol']}; rerun the screen")
-    bars, _, digest, _ = _daily_prices(store, clock, item, pd.Timestamp(row["expected_date"]))
-    if digest != row["source_sha256"]:
-        raise ValueError(f"Cached prices changed before charting {row['symbol']}; rerun the screen")
-    if bars.empty or bars.index[-1] != pd.Timestamp(row["latest_date"]):
-        raise ValueError(f"Cached session differs from the screen result for {item.symbol}")
+    item = frozen_instrument(row, store)
+    bars = daily_prices(store, clock, item, pd.Timestamp(row["expected_date"]), digest=row["source_sha256"]).bars
+    if (bars.empty or bars.index[-1] != pd.Timestamp(row["latest_date"])
+            or not math.isclose(float(bars.Close.iloc[-1]), float(row["latest_close"]), rel_tol=1e-9)):
+        raise ValueError(f"Saved closing price or session differs from the screen result for {item.symbol}")
     bollinger_window = store.config.bb_window if store.config.show_bollinger else 1
     warmup = max(bollinger_window, max(settings.sma_windows, default=1)) - 1
     bars = bars.tail(settings.history_sessions + warmup).copy()
@@ -313,7 +295,7 @@ def run_level_screen(screen, rows, config, *, allow_stale=False, symbol=None, ch
     if screen.levels.zone:
         evidence["touches"] = evidence["touches"].map(lambda entries: json.dumps(entries, separators=(",", ":")))
     matches_frame = pd.DataFrame([row for row, _ in matches], columns=frame.columns)
-    parent = PROJECT_DIR / "output/research/screens"
+    parent = run_root("screens", PROJECT_DIR)
     parent.mkdir(parents=True, exist_ok=True)
     name = re.sub(r"[^a-zA-Z0-9_-]", "_", screen.name)
     folder = parent / f"{utc_timestamp():%Y%m%dT%H%M%S%fZ}_{name}_{uuid4().hex[:8]}"

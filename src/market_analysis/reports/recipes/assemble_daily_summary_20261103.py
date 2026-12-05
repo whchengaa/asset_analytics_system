@@ -4,13 +4,16 @@ from market_analysis.reports.context import money, pct, records as read_csv
 from market_analysis.storage import copy_artifact
 
 
-def main():
-    from market_analysis.paths import PROJECT_DIR
+from market_analysis.reports.recipe_replay import publish_recipe, replay_job
+
+
+@replay_job('daily-2026-11-03', 'output/runs/daily/2026-11-03')
+def main(work):
     import hashlib
     import json
 
-    FOLDER = PROJECT_DIR / "output/daily/2026-11-03"
-    OUTPUT = PROJECT_DIR / "output/reports/markdown/daily_market_report_2026-11-03.md"
+    FOLDER = work
+    OUTPUT = work / "daily_market_report_2026-11-03.md"
     prices = {r["symbol"]: r for r in read_csv(FOLDER / "price_snapshot.csv")}
     bench = {r["symbol"]: r for r in read_csv(FOLDER / "benchmark_snapshot.csv")}
     order = ["FN", "AEHR", "AMZN", "CNC", "LLY", "COHR", "ORCL", "XOM", "LITE", "MRVL"]
@@ -281,7 +284,7 @@ Ranked by usefulness for the next session. **Setup confidence concerns the evide
         lite_discount_to_implied_pct=deal_discount,
     )
     (FOLDER / "report_inputs.json").write_text(json.dumps(audit, indent=2) + "\n")
-    print(OUTPUT)
+    print(publish_recipe(work, OUTPUT, family="daily", edition="2026-11-03", title="daily-market-report"))
     print(f"{len(text.split())} words; {len(order)} charts; {len(urls)} original web sources")
 
 

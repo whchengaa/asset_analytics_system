@@ -89,11 +89,12 @@ def choose_revision(settings, symbol, paths, *, pin=False):
             if not isinstance(digest, str) or len(digest) != 64 or set(digest) - set("0123456789abcdef"):
                 raise ValueError("Invalid cache SHA-256")
             item = identify(symbol, meta)
-            revision = meta.get("last_check_at")
+            revision = meta.get("observed_at")
             relative = str(target.relative_to(settings.root))
             choices.append((item, {"sha256": digest, "object": relative, "format": path.suffix[1:],
                                    "source": str(path.relative_to(settings.root)), "metadata": meta,
-                                   "metadata_sha256": fingerprint(meta), "available_at": revision},
+                                   "metadata_sha256": fingerprint(meta), "available_at": revision,
+                                   "availability_status": "observed" if timestamp(revision) is not None else "unknown"},
                             is_object))
         except (OSError, ValueError, TypeError, KeyError) as exc:
             failures.append({"source": str(path.relative_to(settings.root)), "reason": str(exc)})
@@ -267,7 +268,7 @@ def cap_band(value, bands):
                 "unclassified")
 
 
-def classifications(settings, item, cutoff):
+def classifications(settings, item, cutoff, *, archived_cap=None):
     symbol, kind = item.symbol, asset_type(item)
     profile = latest_profile(settings, symbol, cutoff) if kind in TRADE_ASSETS else None
     override = settings.rules.get("overrides", {}).get(symbol, {})
@@ -306,7 +307,7 @@ def classifications(settings, item, cutoff):
                   "volume_basis": "provider aggregate; venue liquidity unverified" if kind == "crypto" else "provider reported volume"}
     cap = {}
     if kind == "stock":
-        cap = valuation_snapshot(settings, symbol, cutoff)
+        cap = archived_cap if archived_cap is not None else valuation_snapshot(settings, symbol, cutoff)
     membership["classification_sha256"] = fingerprint(membership)
     return membership, profile, cap
 

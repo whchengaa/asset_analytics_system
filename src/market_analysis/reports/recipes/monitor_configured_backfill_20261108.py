@@ -41,7 +41,7 @@ def main():
         manifest = dict(pid=process.pid, monitor_pid=os.getpid(), started_at=utc_timestamp().isoformat(),
             command=command, log=str(log), status=str(state / "full_backfill.json"),
             idle_sleep_assertion_pid=awake.pid)
-        atomic_json(root / "output/research/market_coverage" / f"full_backfill_launch_{stamp}.json", manifest)
+        atomic_json(root / "output/runs/market-coverage" / f"full_backfill_launch_{stamp}.json", manifest)
         atomic_json(state / "full_backfill_launch.json", manifest)
         temp = state / "full_backfill.log.new"
         temp.unlink(missing_ok=True)

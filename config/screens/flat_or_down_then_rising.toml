@@ -1,0 +1,7 @@
+name = "flat_or_down_then_rising"
+markets = ["US", "HK"]
+asset_types = ["stock"]
+
+[candle_reversal]
+setup_sessions = 10
+sector_snapshot = "data/discovery/reference/stock_sectors_2026-11-29.json"

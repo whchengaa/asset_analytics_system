@@ -70,7 +70,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(audit_assets(self.root)["errors"], [])
 
     def test_mutable_qa_previews_are_not_turned_into_shared_objects(self):
-        preview = self.root / "output/weekly/2026-11-08/qa_final/page-01.png"
+        preview = self.root / "output/runs/weekly/2026-11-08/qa_final/page-01.png"
         preview.parent.mkdir(parents=True)
         preview.write_bytes(b"preview revision one")
         chart = self.root / "charts/published.png"
@@ -84,7 +84,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_existing_qa_aliases_are_detached_without_modifying_the_object(self):
         import hashlib
-        preview = self.root / "output/weekly/2026-11-08/qa_final/page-01.png"
+        preview = self.root / "output/runs/weekly/2026-11-08/qa_final/page-01.png"
         data = b"old QA pixels"
         digest = hashlib.sha256(data).hexdigest()
         target = self.root / "charts/objects" / digest[:2] / (digest + ".png")

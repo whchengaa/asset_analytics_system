@@ -1,0 +1,15 @@
+name = "us_william_oneil"
+markets = ["US"]
+asset_types = ["stock"]
+
+[trader]
+method = "oneil"
+min_price = 15.0
+near_entry = 0.05
+max_extension = 0.05
+min_volume_ratio = 1.4
+min_rs_rank = 85
+max_industry_rank = 20
+min_growth = 0.25
+min_roe = 0.17
+initial_stop_fraction = 0.07

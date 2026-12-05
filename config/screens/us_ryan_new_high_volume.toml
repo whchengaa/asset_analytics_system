@@ -1,0 +1,12 @@
+# Price and demand leg of the strict new-high variant, checked at the close.
+# The base, RS and EPS ranks, industry rank and prior dry-up require separate evidence.
+name = "us_ryan_new_high_volume"
+markets = ["US"]
+asset_types = ["stock"]
+
+[filter]
+all = [
+  { metric = "daily.close", op = ">=", value = 10.0 },
+  { metric = "daily.close", op = ">", other_metric = "daily.prior_high_252" },
+  { metric = "daily.volume_ratio_50", op = ">=", value = 2.0 },
+]

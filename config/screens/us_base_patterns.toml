@@ -1,0 +1,7 @@
+name = "us_base_patterns"
+markets = ["US"]
+asset_types = ["stock", "etf"]
+
+[patterns]
+types = ["vcp", "cup_handle"]
+max_lag_sessions = 1

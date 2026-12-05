@@ -2,8 +2,12 @@
 from __future__ import annotations
 
 
-def main():
-    from market_analysis.paths import REPOSITORY_DIR, OUTPUT_DIR
+from market_analysis.reports.recipe_replay import publish_recipe, replay_job
+
+
+@replay_job('weekly-market-summary-2026-10-27')
+def main(work):
+    from market_analysis.paths import OUTPUT_DIR
     from pathlib import Path
     from lxml import html
     from xml.sax.saxutils import escape, quoteattr
@@ -29,12 +33,11 @@ def main():
     )
     from reportlab.lib.colors import HexColor
 
-    root = REPOSITORY_DIR
     name = "weekly_market_summary_2026-10-19_to_2026-10-23_outlook_2026-10-26_to_2026-10-30"
-    md = OUTPUT_DIR / "reports/markdown" / (name + ".md")
-    out = OUTPUT_DIR / "pdf" / (name + ".pdf")
+    md = OUTPUT_DIR / "runs/published-sources/markdown" / (name + ".md")
+    out = work / (name + ".pdf")
     out.parent.mkdir(parents=True, exist_ok=True)
-    htmlpath = OUTPUT_DIR / "work/weekly_market_20261024/report.html"
+    htmlpath = work / "report.html"
     htmlpath.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(
         [
@@ -477,7 +480,7 @@ def main():
         str(out), title="Weekly Market Review and Conditional Buy Watchlist", author="Investment Analysis"
     ).build(grouped)
     print(out)
-    print("Published PDF:", out)
+    print(publish_recipe(work, out, family="weekly", edition="2026-10-27", title="weekly-market-summary"))
 
 
 if __name__ == "__main__":

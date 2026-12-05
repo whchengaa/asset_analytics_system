@@ -120,6 +120,8 @@ class FeatureCache:
             if item.market != target.market:
                 raise ValueError(f"Cached market {item.market} differs from configured market {target.market}")
             row["source_sha256"] = metadata["sha256"]
+            row["source_observed_at"] = metadata.get("observed_at")
+            row["source_identity"] = item.frozen_identity()
             raw = raw.loc[raw.index <= expected[0]]
             if raw.empty:
                 return row
@@ -259,7 +261,7 @@ class FeatureCache:
             counts[timeframe] = frame[f"{timeframe}.status"].value_counts().to_dict()
         manifest = {
             "generation": generation, "metric_version": METRIC_VERSION, "metrics": names,
-            "price_basis": self.config.price_basis, "built_at": self.now.isoformat(),
+            "price_basis": self.config.price_basis, "as_of": self.now.isoformat(), "built_at": utc_timestamp().isoformat(),
             "expected_dates": dates, "symbols": len(frame), "sha256": hashes, "coverage": counts,
             "close_delay_minutes": self.config.close_delay_minutes,
             "availability": {name: int(frame[name].notna().sum()) for name in names},

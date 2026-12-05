@@ -3,14 +3,18 @@ from __future__ import annotations
 from market_analysis.reports.context import history_url as history, money, pct, records
 
 
-def main():
-    from market_analysis.paths import PROJECT_DIR, REPOSITORY_DIR
+from market_analysis.reports.recipe_replay import publish_recipe, replay_job
+
+
+@replay_job('daily-2026-11-05', 'output/runs/daily/2026-11-05')
+def main(work):
+    from market_analysis.paths import REPOSITORY_DIR
     import hashlib
     import json
 
     ROOT = REPOSITORY_DIR
-    FOLDER = PROJECT_DIR / "output/daily/2026-11-05"
-    OUTPUT = PROJECT_DIR / "output/reports/markdown/daily_market_report_2026-11-05.md"
+    FOLDER = work
+    OUTPUT = work / "daily_market_report_2026-11-05.md"
     ORDER = ["MSFT", "WDAY", "DOCU", "ALGN", "META", "FSLR", "VICI", "NVDA", "COHR", "GFS"]
     prices = {r["symbol"]: r for r in records(FOLDER / "price_snapshot.csv")}
     bench = {r["symbol"]: r for r in records(FOLDER / "benchmark_snapshot.csv")}
@@ -265,7 +269,7 @@ def main():
         excluded_price_candidate=json.loads((FOLDER / "price_data_exception.json").read_text()),
     )
     (FOLDER / "report_inputs.json").write_text(json.dumps(inputs, indent=2) + "\n")
-    print(OUTPUT)
+    print(publish_recipe(work, OUTPUT, family="daily", edition="2026-11-05", title="daily-market-report"))
     print(f"{len(text.split())} words; 10 current charts; 3 priority readings; {len(urls)} research URLs")
 
 

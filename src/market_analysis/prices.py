@@ -58,7 +58,8 @@ def normalise_daily(frame: pd.DataFrame, instrument: Instrument, *, quarantine=F
     for col in ("Dividends", "Stock Splits"):
         if col not in frame:
             frame[col] = 0.0
-    frame = frame.reindex(columns=DATA_COLUMNS).apply(pd.to_numeric, errors="coerce").astype("float64")
+    columns = DATA_COLUMNS + (["Capital Gains"] if "Capital Gains" in frame else [])
+    frame = frame.reindex(columns=columns).apply(pd.to_numeric, errors="coerce").astype("float64")
     frame[["Dividends", "Stock Splits"]] = frame[["Dividends", "Stock Splits"]].fillna(0)
     frame = frame.loc[~frame.index.duplicated(keep="last")].sort_index()
     if frame.empty:
@@ -139,6 +140,8 @@ def repair_split_prices(frame):
         if raw is not None:
             rows = frame.index[raw]
             columns = ["Open", "High", "Low", "Close", "Dividends"]
+            if "Capital Gains" in frame:
+                columns.append("Capital Gains")
             frame.loc[rows, columns] = frame.loc[rows, columns] / ratio
             frame.loc[rows, "Volume"] = frame.loc[rows, "Volume"] * ratio
         if adjusted is not None:
@@ -195,6 +198,25 @@ def covered_price_bars(raw, instrument, clock, basis, timeframe):
     return bars, observed_range.difference(bars.index)
 
 
+def true_range(bars, *, require_previous=True):
+    """Gap-aware daily range. Registered ATR requires an observed previous close."""
+    high, low, previous = bars["High"], bars["Low"], bars["Close"].shift()
+    components = pd.concat([high - low, (high - previous).abs(), (low - previous).abs()], axis=1)
+    ranges = components.max(axis=1, skipna=False)
+    if not require_previous and len(ranges):
+        ranges.iloc[0] = high.iloc[0] - low.iloc[0]
+    return ranges
+
+
+def simple_atr(bars, window, *, require_previous=True):
+    return true_range(bars, require_previous=require_previous).rolling(window).mean()
+
+
+def average_volume(volume, window, *, include_current, min_periods=None):
+    observations = volume if include_current else volume.shift()
+    return observations.rolling(window, min_periods=min_periods).mean()
+
+
 def relative_strength_index(close, period=RSI_PERIOD):
     """Wilder RSI seeded from the first full window of close changes."""
     rsi = pd.Series(np.nan, index=close.index, dtype=float)
@@ -234,7 +256,7 @@ def add_indicators(frame, config):
         for name, values in bands.items():
             result[f"BB_{name}"] = values
     result[f"Volume_SMA_{config.volume_ma_window}"] = (
-        result["Volume"].rolling(config.volume_ma_window, min_periods=config.volume_ma_window).mean()
+        average_volume(result["Volume"], config.volume_ma_window, include_current=True)
     )
     result[f"RSI_{RSI_PERIOD}"] = relative_strength_index(result["Close"])
     return result
@@ -245,6 +267,10 @@ def distance_percent(price, average):
 
 
 def merge_daily(old, new):
+    if "Capital Gains" in old:
+        new = new.copy()
+        gains = old["Capital Gains"].reindex(new.index)
+        new["Capital Gains"] = new["Capital Gains"].combine_first(gains) if "Capital Gains" in new else gains
     merged = pd.concat([old, new])
     return merged.loc[~merged.index.duplicated(keep="last")].sort_index()
 
@@ -253,12 +279,15 @@ def adjustment_changed(old, new, instrument):
     overlap = old.index.intersection(new.index)
     if len(overlap):
         columns = PRICE_COLUMNS + ["Dividends", "Stock Splits"]
+        if "Capital Gains" in old and "Capital Gains" in new:
+            columns.append("Capital Gains")
         if not np.isclose(
             old.loc[overlap, columns], new.loc[overlap, columns], rtol=1e-7, atol=1e-8, equal_nan=True
         ).all():
             return True
     if instrument.market != "CRYPTO":
-        later = new.loc[new.index > old.index.max(), ["Dividends", "Stock Splits"]]
-        if later.ne(0).any().any():
+        actions = [name for name in ("Dividends", "Stock Splits", "Capital Gains") if name in new]
+        later = new.loc[new.index > old.index.max(), actions]
+        if later.fillna(0).ne(0).any().any():
             return True
     return False

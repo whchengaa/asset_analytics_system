@@ -5,7 +5,7 @@ from pathlib import Path
 import tomllib
 
 from ..config import ReportConfig
-from ..paths import PROJECT_DIR
+from ..paths import PROJECT_DIR, run_root
 
 SCHEMA = 1
 RULE_VERSION = "discovery-2"
@@ -28,7 +28,7 @@ class Settings:
 
     @property
     def runs(self):
-        return self.root / "output/research/discovery"
+        return run_root("discovery", self.root)
 
     @property
     def prices(self):

@@ -1,0 +1,13 @@
+name = "us_rising_ma_stack"
+markets = ["US"]
+asset_types = ["stock"]
+
+[filter]
+all = [
+  { metric = "daily.close", op = ">", other_metric = "daily.sma_50" },
+  { metric = "daily.sma_50", op = ">", other_metric = "daily.sma_150" },
+  { metric = "daily.sma_150", op = ">", other_metric = "daily.sma_200" },
+  { metric = "daily.sma_50_change_5", op = ">", value = 0 },
+  { metric = "daily.sma_150_change_5", op = ">", value = 0 },
+  { metric = "daily.sma_200_change_5", op = ">", value = 0 },
+]

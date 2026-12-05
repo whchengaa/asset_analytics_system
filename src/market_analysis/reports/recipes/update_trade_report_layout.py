@@ -13,9 +13,8 @@ import hashlib
 import html
 import json
 
-PLANS_PATH = PROJECT_DIR / "output/research/structural_trade_ranking_2026-11-01.json"
-SOURCE_PATH = PROJECT_DIR / "output/pdf/structural_stop_top20_2026-11-01.pdf"
-WORK = PROJECT_DIR / "output/work/layout_revision_20261102"
+PLANS_PATH = PROJECT_DIR / "output/runs/investment-research/structural_trade_ranking_2026-11-01.json"
+SOURCE_PATH = PROJECT_DIR / "output/runs/published-sources/pdf/structural_stop_top20_2026-11-01.pdf"
 PAGE_W, PAGE_H = 1200, 900
 OLD_PANEL_W = 274
 PANEL_W = OLD_PANEL_W * 0.70
@@ -28,13 +27,18 @@ def load_plans():
     return json.loads(PLANS_PATH.read_text())
 
 
-def make_charts():
+from market_analysis.reports.recipe_replay import replay_job
+
+
+@replay_job('layout-revision-2026-11-02')
+def make_charts(WORK):
     from market_analysis.reports.trade_charts import make_charts as render
 
     return render(WORK, plans_path=PLANS_PATH)
 
 
-def build_pdf():
+@replay_job("layout-revision-2026-11-02")
+def build_pdf(WORK):
     from reportlab.pdfgen import canvas
     from reportlab.pdfbase import pdfmetrics
     from reportlab.pdfbase.ttfonts import TTFont

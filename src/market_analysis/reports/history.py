@@ -3,7 +3,7 @@ from pathlib import Path
 import pandas as pd
 
 from ..paths import CACHE_DIR, OUTPUT_DIR
-from ..prices import add_indicators, price_frame
+from ..prices import add_indicators, average_volume, price_frame, simple_atr
 from ..config import ReportConfig
 
 
@@ -52,13 +52,8 @@ def research_history(folder, symbol, *, session, expected_close=None, min_bars=2
                 continue
             for n in (10, 20, 50, 150, 200):
                 result[f"MA{n}"] = result[f"SMA_{n}"]
-            previous = result.Close.shift()
-            tr = pd.concat(
-                [result.High - result.Low, (result.High - previous).abs(), (result.Low - previous).abs()],
-                axis=1,
-            ).max(axis=1)
-            result["ATR"] = tr.rolling(14).mean()
-            result["V50"] = result.Volume.rolling(50).mean()
+            result["ATR"] = simple_atr(result, 14, require_previous=False)
+            result["V50"] = average_volume(result.Volume, 50, include_current=True)
             result.attrs["source_snapshot"] = str(path)
             return result
         except (KeyError, ValueError, TypeError, OSError) as error:

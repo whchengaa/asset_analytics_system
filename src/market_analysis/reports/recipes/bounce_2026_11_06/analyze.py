@@ -3,15 +3,19 @@ from __future__ import annotations
 from market_analysis.storage import atomic_csv
 
 
-def main():
+from market_analysis.reports.recipe_replay import replay_job
+
+
+@replay_job('bounce-2026-11-06', 'output/runs/investment-research/bounce_2026-11-06')
+def main(work):
     from market_analysis.paths import PROJECT_DIR
     import json, re, hashlib
     import pandas as pd
     import numpy as np
 
     BASE = PROJECT_DIR
-    RUN = BASE / "output/market_report_20261106_211428"
-    OUT = PROJECT_DIR / "output/research/bounce_2026-11-06"
+    RUN = BASE / "output/runs/market-report/market_report_20261106_211428"
+    OUT = work
     from market_analysis import relative_strength_index, price_frame
 
     report = (OUT / "report.txt").read_text()

@@ -1,0 +1,8 @@
+# Economic comparables that can cross the exchange directory's industry labels.
+[[groups]]
+name = "GPU cloud capacity"
+available_at = "2026-11-27T09:08:37Z"
+mechanism = "Contracted AI infrastructure demand, deployable GPU capacity, and capacity utilization"
+[groups.members]
+CRWV = "https://investors.coreweave.com/news/news-details/2026/CoreWeave-Reports-Strong-Third-Quarter-2026-Results/"
+NBIS = "https://nebius.com/newsroom/nebius-reports-third-quarter-2026-financial-results"

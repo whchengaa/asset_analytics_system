@@ -5,33 +5,24 @@ import hashlib
 import html
 import json
 import os
-from pathlib import Path
 import re
 
 import pandas as pd
 from PIL import Image as PILImage
 from reportlab.lib import colors
-from reportlab.lib.enums import TA_LEFT
 from reportlab.lib.pagesizes import A3, landscape
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Image, Table, TableStyle, PageBreak, KeepTogether, ActionFlowable
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Image, Table, TableStyle, PageBreak, ActionFlowable
 
-from market_analysis.paths import PROJECT_DIR, REPOSITORY_DIR
+from market_analysis.paths import PROJECT_DIR
 from market_analysis.utils import atomic_json
-from .weekly_cached_2026_11_08 import WORK, ORDER
-from .weekly_cached_content_2026_11_08 import DRIVERS, DAYS, HYPOTHESES, READINGS, S, ref
+from .weekly_cached_2026_11_08 import ORDER
+from .weekly_cached_content_2026_11_08 import DRIVERS, DAYS, HYPOTHESES, READINGS, ref
 from .weekly_movement_content import narratives
 
-PDF = PROJECT_DIR / "output/reports/weekly_watchlist_review_2026-11-08.pdf"
-MD = PROJECT_DIR / "output/reports/markdown/weekly_watchlist_review_2026-11-08.md"
-SOURCE_REPORT = PROJECT_DIR / "output/market_report_20261109_213930"
-REVISION = WORK / "report_revision_20261109_213930"
-METRICS = json.loads((REVISION / "movement_metrics.json").read_text())
-CATEGORY_METRICS = json.loads((REVISION / "category_metrics.json").read_text())
-CATEGORIES = narratives(METRICS, CATEGORY_METRICS)
-BY_SYMBOL = {x["symbol"]:x for x in METRICS}
+SOURCE_REPORT = PROJECT_DIR / "output/runs/market-report/market_report_20261109_213930"
 BLUE = colors.HexColor("#16344a")
 INK = colors.HexColor("#203243")
 MUTED = colors.HexColor("#546776")
@@ -45,11 +36,11 @@ def atomic_text(path, value):
     os.replace(tmp,path)
 
 
-def chart_inventory():
+def chart_inventory(metrics, revision):
     """Use only the requested run's existing daily PNGs, without replotting."""
     manifest=json.loads((SOURCE_REPORT/'manifest.json').read_text())
     entries={x['symbol']:x for x in manifest['chart_files'] if x['timeframe']=='daily'}
-    if set(entries)!={m['symbol'] for m in METRICS}:
+    if set(entries)!={m['symbol'] for m in metrics}:
         raise ValueError('Requested report does not contain exactly the weekly watchlist')
     result={}
     for symbol,e in entries.items():
@@ -60,7 +51,7 @@ def chart_inventory():
                         'created':manifest['as_of'],'operation':'existing PNG reused unchanged',
                         'theme':'black','sha256':hashlib.sha256(image.read_bytes()).hexdigest(),
                         'data_source':str(csv),'data_sha256':hashlib.sha256(csv.read_bytes()).hexdigest()}
-    atomic_json(REVISION/'reused_charts.json',result)
+    atomic_json(revision/'reused_charts.json',result)
     print('Reused',len(result),'daily charts from',SOURCE_REPORT.name)
     return result
 
@@ -78,7 +69,7 @@ def shortdate(value):
 def pct(x):return f"{x:+.2f}%"
 
 
-def overview(category):
+def overview(category, METRICS, CATEGORY_METRICS):
     rows=[x for x in METRICS if x["category"]==category]
     if category=="Macro":
         return "**Observed · Oct 30 → Nov 6 closes:** Hong Kong equities opposed the US/Korean decline; semiconductors fell more than broad US stocks. Yield, currency and volatility series are separate exposures, so no mixed-asset median is shown."
@@ -90,7 +81,7 @@ def overview(category):
     return f"**Observed · Oct 30 → Nov 6 closes:** median **{pct(c['median'])}**; **{c['up']}/{len(rows)} up**; best-to-worst return difference **{hi['weekly_return']-lo['weekly_return']:.2f} percentage points**. Strongest **{hi['symbol']} {pct(hi['weekly_return'])}**; weakest **{lo['symbol']} {pct(lo['weekly_return'])}**."
 
 
-def caption(symbol,charts):
+def caption(symbol,charts,BY_SYMBOL):
     m=BY_SYMBOL[symbol]; c=charts[symbol]
     if symbol=="QC=F":
         return f"**{symbol} · PROVISIONAL SERIES** | corrected weekly return {pct(m['weekly_return'])}. Chart through {shortdate(c['date'])}; quote scale/contract identity unverified."
@@ -114,8 +105,19 @@ METHODS = [
 ]
 
 
-def build():
-    charts=chart_inventory()
+from market_analysis.reports.recipe_replay import publish_recipe, replay_job
+
+
+@replay_job('weekly-cached-2026-11-08', 'output/runs/weekly/2026-11-08')
+def build(work):
+    PDF = work / "weekly_watchlist_review_2026-11-08.pdf"
+    MD = work / "weekly_watchlist_review_2026-11-08.md"
+    REVISION = work / "report_revision_20261109_213930"
+    METRICS = json.loads((REVISION / "movement_metrics.json").read_text())
+    CATEGORY_METRICS = json.loads((REVISION / "category_metrics.json").read_text())
+    CATEGORIES = narratives(METRICS, CATEGORY_METRICS)
+    BY_SYMBOL = {x["symbol"]:x for x in METRICS}
+    charts=chart_inventory(METRICS,REVISION)
     pdfmetrics.registerFont(TTFont("ArialU","/System/Library/Fonts/Supplemental/Arial Unicode.ttf"))
     pdfmetrics.registerFont(TTFont("ArialBold","/System/Library/Fonts/Supplemental/Arial Bold.ttf"))
     pdfmetrics.registerFontFamily("ArialU",normal="ArialU",bold="ArialU",italic="ArialU",boldItalic="ArialU")
@@ -179,7 +181,7 @@ def build():
         for offset in range(0,len(symbols),3):
             batch=symbols[offset:offset+3];cells=[];mdcells=[]
             for sym in batch:
-                c=charts[sym];cap=caption(sym,charts)
+                c=charts[sym];cap=caption(sym,charts,BY_SYMBOL)
                 im=PILImage.open(c["image"]); w=(width-24)/3;h=min(235,w*im.height/im.width)
                 iw=h*im.width/im.height
                 image=Image(c["image"],width=iw,height=h)
@@ -208,7 +210,7 @@ def build():
         title=f"{n+1:02d} · {category}"
         if n>=21:title+=" · Additional watchlist category"
         heading(title)
-        add(overview(category))
+        add(overview(category,METRICS,CATEGORY_METRICS))
         for t in CATEGORIES[category]:add(t)
         newer=[x for x in METRICS if x['category']==category and x['dataset_latest_date']>'2026-11-06']
         if newer:
@@ -253,6 +255,8 @@ def build():
     atomic_text(MD,"\n".join(markdown))
     print("PDF",PDF,"bytes",PDF.stat().st_size)
     print("MD",MD,"bytes",MD.stat().st_size)
+    for artifact in (PDF, MD):
+        print(publish_recipe(work, artifact, family="weekly", edition="2026-11-08", title="weekly-watchlist-review"))
     return charts
 
 

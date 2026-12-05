@@ -9,7 +9,7 @@ from filelock import FileLock, Timeout
 from .calendars import utc_timestamp
 from .ingestion import run_ingestion
 from .network import DownloadPaused
-from .paths import PROJECT_DIR
+from .paths import PROJECT_DIR, run_root
 from .universe import config_hash, save_selection, select_universe
 from .utils import atomic_json
 
@@ -28,7 +28,7 @@ def run_full_backfill(
     root = Path(root)
     now = utc_timestamp(as_of)
     run_id = "full_backfill_" + utc_timestamp().strftime("%Y%m%dT%H%M%S%fZ")
-    folder = root / "output/research/market_coverage" / run_id
+    folder = run_root("market-coverage", root) / run_id
     status_name = "full_backfill" if config.registry_name == "latest" else f"full_backfill_{config.registry_name}"
     latest = root / "data/ingestion" / f"{status_name}.json"
     latest.parent.mkdir(parents=True, exist_ok=True)

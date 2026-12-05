@@ -1,6 +1,7 @@
 """Project storage is independent of the process working directory."""
 from pathlib import Path
 import os
+import re
 
 
 def _project_dir():
@@ -25,10 +26,28 @@ OUTPUT_DIR = PROJECT_DIR / "output"
 CONFIG_DIR = PROJECT_DIR / "config"
 
 
+def workflow_root(kind, workflow, root=PROJECT_DIR):
+    if kind not in {"runs", "checks", "work"} or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", workflow):
+        raise ValueError(f"Invalid workflow location: {kind!r}/{workflow!r}")
+    return Path(root) / "output" / kind / workflow
+
+
+def run_root(workflow, root=PROJECT_DIR):
+    return workflow_root("runs", workflow, root)
+
+
+def find_run(workflow, run_id, root=PROJECT_DIR):
+    if Path(run_id).name != run_id or run_id in {"", ".", ".."}:
+        raise ValueError(f"Invalid run ID: {run_id!r}")
+    current = run_root(workflow, root) / run_id
+    legacy = Path(root) / "output/research" / workflow.replace("-", "_") / run_id
+    return current if current.exists() or not legacy.exists() else legacy
+
+
 def project_output(path):
     """Reject accidental artifact writes outside the consolidated project."""
     path = Path(path).expanduser().absolute()
     resolved = path.parent.resolve() / path.name
-    if not resolved.is_relative_to(PROJECT_DIR):
+    if not resolved.is_relative_to(PROJECT_DIR) or (path.is_dir() and not path.resolve().is_relative_to(PROJECT_DIR)):
         raise ValueError(f"Output must be under {PROJECT_DIR}: {path}")
     return path

@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tempfile
 
+from .media import transfer_failed
 from .paths import sha256, within, write_json
 
 
@@ -24,6 +25,8 @@ def run_ocr(entries, root, output, *, languages=(), runner=subprocess.run):
         work = Path(work)
         items = []
         for entry in entries:
+            if transfer_failed(entry):
+                continue
             path = within(root, entry["path"])
             items.append(
                 {

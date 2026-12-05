@@ -14,6 +14,15 @@ def add_commands(commands):
     discovery = commands.add_parser("discovery", help="Freeze and study price-led market observations")
     discovery.add_argument("--config", type=Path)
     actions = discovery.add_subparsers(dest="action", required=True)
+    long_patterns = actions.add_parser("long-patterns", help="Replay US long setups and publish fresh paper alerts")
+    long_patterns.add_argument("--as-of", help="Timezone-aware cutoff; defaults to now")
+    long_patterns.add_argument("--reference-run", type=Path, help="Retain a prior research cohort and chosen rule")
+    long_patterns.add_argument("--no-pdf", action="store_true", help="Only save structured results")
+    replay = actions.add_parser("long-portfolio", help="Replay one frozen long-pattern portfolio and compare methodologies")
+    replay.add_argument("--run", required=True)
+    replay.add_argument("--cohort", choices=("pilot", "replication"), required=True)
+    brief = actions.add_parser("long-brief", help="Render a saved long-pattern study as a PDF")
+    brief.add_argument("--run-dir", type=Path, required=True)
     audit = actions.add_parser("audit", help="Inspect cached histories and profile coverage offline")
     audit.add_argument("--as-of")
     enrich = actions.add_parser("enrich", help="Archive Yahoo profiles with shared provider limits")
@@ -42,7 +51,21 @@ def add_commands(commands):
 def run(args: argparse.Namespace):
     settings = load_settings(args.config)
     try:
-        if args.action == "audit":
+        if args.action == "long-portfolio":
+            from .long_actions import replay_archived
+
+            print(replay_archived(args.run, args.cohort))
+            return 0
+        if args.action == "long-patterns":
+            from .long_patterns import publish_long_research
+
+            folder = publish_long_research(utc_timestamp(args.as_of), args.reference_run)
+            result = {"run_dir": str(folder)}
+            if not args.no_pdf:
+                result["pdf"] = str(long_pdf(folder))
+        elif args.action == "long-brief":
+            result = {"pdf": str(long_pdf(args.run_dir))}
+        elif args.action == "audit":
             from .inputs import audit
 
             result = audit(settings, utc_timestamp(args.as_of))
@@ -91,3 +114,13 @@ def run(args: argparse.Namespace):
         return 1
     print(json.dumps(result, indent=2, ensure_ascii=False))
     return int(bool(result.get("pause") or any(row["status"] == "failed" for row in result.get("results", []))))
+
+
+def long_pdf(folder):
+    try:
+        from ..reports.long_pattern_brief import publish_brief
+    except ModuleNotFoundError as exc:
+        if exc.name == "reportlab":
+            raise ValueError("Install the reports extra to render the PDF. The saved run can be rendered with long-brief.") from exc
+        raise
+    return publish_brief(folder)

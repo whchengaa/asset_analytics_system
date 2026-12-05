@@ -1,0 +1,9 @@
+# Returns forming cups and raw-rim close breakouts. Check stage, demand,
+# buy point, buy zone, fundamentals, market direction and ratings downstream.
+name = "us_oneil_cup_geometry"
+markets = ["US"]
+asset_types = ["stock"]
+
+[patterns]
+types = ["cup_handle"]
+max_lag_sessions = 0

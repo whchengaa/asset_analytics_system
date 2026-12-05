@@ -1,0 +1,16 @@
+name = "us_david_ryan"
+markets = ["US"]
+asset_types = ["stock"]
+
+[trader]
+method = "ryan"
+min_price = 10.0
+near_entry = 0.05
+max_extension = 0.05
+min_volume_ratio = 2.0
+min_rs_rank = 81
+min_eps_rank = 81
+max_industry_rank = 50
+max_tightness = 0.03
+max_dry_volume = 0.80
+initial_stop_fraction = 0.07

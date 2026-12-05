@@ -1,0 +1,9 @@
+start = "1999-03-10"
+end = "2026-11-27"
+as_of = "2026-11-29T00:00:00Z"
+rates = "data/market_cache/fred/dtb3_19990301_20261127.csv"
+
+[revisions]
+SPY = "74064b51673891a693d859b47adab5b8cfe889bf0da745c8c6a597edd6daa6e3"
+QQQ = "5f122014637f8bf9a1f887916315e138eaec3825d022a2b92f5b56320f095074"
+DTB3 = "deddd61514b3fef6b229c73d9295fa6a2c2b4584f94b5b91a94a9247f23dc80b"

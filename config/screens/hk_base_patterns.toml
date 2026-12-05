@@ -1,0 +1,7 @@
+name = "hk_base_patterns"
+markets = ["HK"]
+asset_types = ["stock"]
+
+[patterns]
+types = ["vcp", "cup_handle"]
+max_lag_sessions = 1

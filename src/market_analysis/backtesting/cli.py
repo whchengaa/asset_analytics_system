@@ -26,8 +26,13 @@ def add_commands(commands):
         explain = actions.add_parser("explain", help="Show the saved evidence for a record")
         explain.add_argument("--run", required=True)
         explain.add_argument("--id", required=True)
+        if name == "backtest":
+            report = actions.add_parser("portfolio-report", help="Publish a reconciled Markdown performance report")
+            report.add_argument("--run", required=True)
     experiments = commands.add_parser("experiments", help="Compare saved research runs")
     actions = experiments.add_subparsers(dest="action", required=True)
+    cohorts = actions.add_parser("entry-cohorts", help="Replay the frozen SPY/QQQ entry study")
+    cohorts.add_argument("--config", help="Path to the dated price and rates configuration")
     compare = actions.add_parser("compare")
     compare.add_argument("--runs", nargs="+", required=True)
     grid = actions.add_parser("grid", help="Run a saved parameter grid in one selected period")
@@ -62,7 +67,7 @@ def compare(locations):
     relevant = ("start", "end", "outcome_end", "horizons", "horizon_unit", "outcome", "yield_multiplier",
                 "endpoint_policy", "reference", "endpoint", "price_basis", "base_currency", "benchmark", "capital",
                 "allocation", "allocation_mode", "max_positions", "commission_bps", "slippage_bps",
-                "fx_max_age_days", "close_delay_minutes")
+                "fx_max_age_days", "close_delay_minutes", "benchmark_return_basis", "risk_sessions_per_year", "liquidity_scenario")
     _, baseline = results[0]
     output = []
     for folder, run in results:
@@ -77,6 +82,11 @@ def compare(locations):
 
 def run(args):
     try:
+        if args.command == "experiments" and args.action == "entry-cohorts":
+            from .entry_cohorts import run_cohorts
+
+            print(run_cohorts(args.config))
+            return 0
         if args.command == "experiments" and args.action == "grid":
             from .experiments import grid
 
@@ -85,6 +95,11 @@ def run(args):
             return 0 if all(row["status"] == "complete" for row in results) else 1
         if args.command == "experiments":
             print(json.dumps(plain(compare(args.runs)), indent=2))
+            return 0
+        if args.action == "portfolio-report":
+            from .performance_report import publish_performance
+
+            print(publish_performance(args.run))
             return 0
         if args.action == "explain":
             print(json.dumps(plain(explain(args.run, args.id)), indent=2))

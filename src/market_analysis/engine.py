@@ -19,12 +19,12 @@ from .network import DownloadPaused
 from .storage import atomic_csv
 from .utils import atomic_json
 from .prices import (
+    covered_price_bars,
     normalise_daily,
     repair_split_prices,
     merge_daily,
     adjustment_changed,
     price_frame,
-    weekly_bars,
     add_indicators,
     distance_percent,
     hk_close_range_dates,
@@ -83,7 +83,7 @@ class MarketReport:
                         downloaded = {}
                         for symbol in pending:
                             errors[symbol] = f"{type(exc).__name__}: {exc}"
-                    remaining = []
+                    remaining, action_captures = [], []
                     for symbol in pending:
                         try:
                             if symbol not in downloaded:
@@ -100,6 +100,15 @@ class MarketReport:
                             if start is not None:
                                 in_window &= dates >= start
                             completed = source.loc[in_window]
+                            item = self.by_symbol[symbol]
+                            if item.asset_type == "etf" and "Capital Gains" in completed and isinstance(
+                                self.provider, YahooProvider
+                            ):
+                                from .fundamentals.research import record_actions
+
+                                capture = record_actions(self.config.cache_dir, completed, item, utc_timestamp())
+                                if capture:
+                                    action_captures.append(capture)
                             if self.config.quarantine_invalid_rows:
                                 frame, rejected = normalise_daily(
                                     completed, self.by_symbol[symbol], quarantine=True
@@ -121,6 +130,10 @@ class MarketReport:
                             if discard:
                                 discard(symbol)
                             remaining.append(symbol)
+                    if action_captures:
+                        from .fundamentals.store import Store
+
+                        Store(self.config.cache_dir).publish("daily-price-actions", action_captures)
                     pending = remaining
                     if not pending:
                         break
@@ -325,7 +338,8 @@ class MarketReport:
                     if self.config.stagger_full_refresh
                     else 0
                 )
-                due = full_at is None or self.now - utc_timestamp(full_at) >= pd.Timedelta(
+                check_clock = utc_timestamp() if metadata.get("observed_at") else self.now
+                due = full_at is None or check_clock - utc_timestamp(full_at) >= pd.Timedelta(
                     days=self.config.full_refresh_days + stagger
                 )
                 end = latest + pd.Timedelta(days=1)
@@ -343,7 +357,9 @@ class MarketReport:
                     end = min(end, old.index.min() + pd.Timedelta(days=self.config.overlap_days + 1))
                 elif old.index.max() < latest:
                     checked = metadata.get("last_check_at")
-                    if checked and self.now - utc_timestamp(checked) < pd.Timedelta(
+                    through = metadata.get("last_check_through_session")
+                    covered = through is None or pd.Timestamp(through) >= latest
+                    if covered and checked and pd.Timedelta(0) <= check_clock - utc_timestamp(checked) < pd.Timedelta(
                         minutes=self.config.retry_stale_minutes
                     ):
                         record["Notes"] = "Cached prices are stale; waiting for retry cooldown."
@@ -464,8 +480,11 @@ class MarketReport:
                 pd.Timestamp(metadata.get("history_checked_start", observed_start)), observed_start
             )
             metadata.update(
-                last_check_at=self.now.isoformat(), history_checked_start=str(checked_start.date())
+                requested_as_of=self.now.isoformat(), observed_at=utc_timestamp().isoformat(),
+                last_check_through_session=str((request.end - pd.Timedelta(days=1)).date()),
+                history_checked_start=str(checked_start.date())
             )
+            metadata["last_check_at"] = metadata["observed_at"]
             close_dates = hk_close_range_dates(merged, item)
             if close_dates:
                 metadata["hk_close_range_review"] = {
@@ -476,9 +495,10 @@ class MarketReport:
             else:
                 metadata.pop("hk_close_range_review", None)
             if full:
-                metadata["last_full_refresh"] = self.now.isoformat()
+                metadata["last_full_refresh"] = metadata["observed_at"]
             if maximum:
-                metadata["maximum_history_checked_at"] = self.now.isoformat()
+                metadata["maximum_history_checked_at"] = metadata["observed_at"]
+                metadata["maximum_history_requested_as_of"] = self.now.isoformat()
                 metadata["maximum_history_response"] = {
                     "period": "max", "interval": "1d", "completed_rows": len(new),
                     "first_date": str(new.index.min().date()), "last_date": str(new.index.max().date()),
@@ -570,16 +590,10 @@ class MarketReport:
                 return pd.DataFrame()
             def calculate():
                 item = self.by_symbol[symbol]
-                if self.config.chart_series_cache:
-                    from .prices import covered_price_bars
-
-                    selected, gaps = covered_price_bars(raw, item, self.clock, self.config.price_basis, timeframe)
-                    if len(gaps):
-                        segments = selected.groupby(gaps.searchsorted(selected.index), sort=False)
-                        return pd.concat([add_indicators(block, self.config) for _, block in segments])
-                else:
-                    daily = price_frame(raw, self.config.price_basis)
-                    selected = daily if timeframe == "daily" else weekly_bars(daily, item, self.clock)
+                selected, gaps = covered_price_bars(raw, item, self.clock, self.config.price_basis, timeframe)
+                if len(gaps) and not selected.empty:
+                    segments = selected.groupby(gaps.searchsorted(selected.index), sort=False)
+                    return pd.concat([add_indicators(block, self.config) for _, block in segments])
                 return add_indicators(selected, self.config)
 
             if self.config.chart_series_cache:

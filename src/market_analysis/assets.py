@@ -5,6 +5,9 @@ A source is unlinked only after the stored file's hash has been verified. Differ
 price histories are never merged based on a shared ticker or filename.
 """
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+import errno
+from itertools import islice
 import hashlib
 import json
 import os
@@ -19,24 +22,76 @@ from .storage import copy_artifact
 
 
 def sha256(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    with Path(path).open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def _mutable_preview(relative):
-    return relative.parts[0] == "output" and any(
+    return relative.parts[:2] == ("output", "checks") or relative.parts[0] == "output" and any(
         part in {"qa", "qa_final"} for part in relative.parts[1:-1]
     )
 
 
-def _candidates(root, paths=None):
-    for p in sorted(root.rglob("*") if paths is None else paths):
+def _files(root, *, links_only=False):
+    """Visit project files without following directory aliases or scanning object stores."""
+    ignored_names = {".git", ".venv", "__pycache__", ".tests", "node_modules"}
+    stores = {root / "charts/objects", root / "data/objects"}
+    folders = [root]
+    while folders:
+        with os.scandir(folders.pop()) as entries:
+            for entry in entries:
+                if entry.name in ignored_names:
+                    continue
+                path = Path(entry.path)
+                if entry.is_dir(follow_symlinks=False):
+                    if path not in stores:
+                        folders.append(path)
+                elif not links_only or entry.is_symlink():
+                    yield path
+
+
+def _object_link(root, path):
+    """Only direct object aliases belong to the asset catalog; report links may form chains."""
+    if not path.is_symlink():
+        return None
+    target = Path(os.path.abspath(path.parent / path.readlink()))
+    if target.parent.parent in {root / "data/objects", root / "charts/objects"}:
+        return target
+    return None
+
+
+def _candidates(root, paths=None, *, registered=None):
+    fundamentals = root / "data/market_cache/yahoo/fundamentals"
+    fund_root = root / "data/fund_activity"
+    fund_published = set()
+    if fund_root.is_dir():
+        for receipt in (fund_root / "commits").glob("*.json"):
+            record = json.loads(receipt.read_bytes())
+            fund_published.add(receipt)
+            fund_published.update(fund_root / "batches" / record["id"] / name for name in record["files"])
+    published = set()
+    if paths is None:
+        for manifest in (fundamentals / "commits").glob("*.json"):
+            payload = json.loads(manifest.read_bytes())
+            published.add(manifest)
+            published.update(fundamentals / record["file"] for record in payload["files"])
+    for p in _files(root) if paths is None else paths:
+        if registered and p.is_symlink():
+            row = registered.get(str(p.relative_to(root)))
+            if row and _object_link(root, p) == root / row["target"]:
+                continue
         if (
             not p.is_file()
-            or p.is_symlink()
+            or (p.is_symlink() and _object_link(root, p) is None)
+            or p.name.startswith(".")
             or any(x in p.relative_to(root).parts for x in (".venv", "__pycache__", ".git", ".tests"))
         ):
             continue
         relative = p.relative_to(root)
+        if relative.parts[:2] == ("data", "fund_activity"):
+            if p in fund_published:
+                yield p, "fund_activity"
+            continue
         if _mutable_preview(relative):
             continue
         if relative.parts[:2] in {("data", "objects"), ("charts", "objects")}:
@@ -44,6 +99,12 @@ def _candidates(root, paths=None):
         if relative.parts[:2] == ("data", "feature_cache") and any(
             name in relative.parts for name in ("work", "chart_series")
         ):
+            continue
+        if relative.parts[:4] == ("data", "market_cache", "yahoo", "fundamentals"):
+            if (paths is None and p in published
+                or paths is not None and relative.parts[4:5] in {("batches",), ("commits",)}
+                and not p.name.startswith(".") and p.suffix in {".parquet", ".json", ".gz"}):
+                yield p, "fundamentals"
             continue
         if p.suffix.lower() in {".png", ".jpg", ".jpeg", ".svg"} and relative.parts[0] in {
             "output",
@@ -87,21 +148,31 @@ def consolidate_assets(root=PROJECT_DIR, *, paths=None):
                 detached += 1
             del records[name]
         saved = 0
-        for source, kind in _candidates(root, paths):
+        verified = set()
+        for source, kind in _candidates(root, paths, registered=records):
+            relative = str(source.relative_to(root))
+            existing = _object_link(root, source)
+            if existing is not None and records.get(relative, {}).get("target") == str(existing.relative_to(root)):
+                continue
             digest = sha256(source)
             store = root / ("charts/objects" if kind == "chart" else "data/objects")
             target = store / digest[:2] / (digest + source.suffix.lower())
             target.parent.mkdir(parents=True, exist_ok=True)
             if target.exists():
-                if sha256(target) != digest:
+                if target not in verified and sha256(target) != digest:
                     raise ValueError(f"Corrupt stored asset: {target}")
                 saved += source.stat().st_size
             else:
-                shutil.copy2(source, target)
-                if sha256(target) != digest:
-                    raise ValueError(f"Asset copy did not verify: {source}")
+                temporary = target.with_name(f".{uuid4().hex}.tmp")
+                try:
+                    shutil.copy2(source, temporary)
+                    if sha256(temporary) != digest:
+                        raise ValueError(f"Asset copy did not verify: {source}")
+                    os.replace(temporary, target)
+                finally:
+                    temporary.unlink(missing_ok=True)
+            verified.add(target)
             size = source.stat().st_size
-            relative = str(source.relative_to(root))
             alias = source.with_name(f".{source.name}.{uuid4().hex}.tmp")
             try:
                 alias.symlink_to(os.path.relpath(target, source.parent))
@@ -129,40 +200,66 @@ def _summary(records):
 
 
 def audit_assets(root=PROJECT_DIR, *, paths=None):
+    """Snapshot alias ownership under the writer lock, then hash immutable objects."""
     root = Path(root).resolve()
     manifest = root / "migration/assets.json"
+    errors = []
     if not manifest.exists():
         return {"errors": ["Asset manifest does not exist. Run assets consolidate."]}
-    records = json.loads(manifest.read_text())["records"]
-    errors, checked = [], {}
     if paths is not None:
-        names = [str(Path(path).relative_to(root)) for path in paths]
-        errors.extend(f"Missing manifest record: {name}" for name in names if name not in records)
-        records = {name: records[name] for name in names if name in records}
-    for name, record in records.items():
-        path, target = root / name, root / record["target"]
-        if not path.exists():
-            errors.append(f"Missing alias: {name}")
-            continue
-        if not target.exists():
-            errors.append(f"Missing stored object: {target}")
-            continue
-        if target not in checked:
-            checked[target] = sha256(target)
-        if checked[target] != record["sha256"]:
-            errors.append(f"Checksum mismatch: {record['target']}")
-        # Atomic cache/report updates may replace an alias with a new file. Its
-        # old object remains valid; consolidate will register the new revision.
-        if path.is_symlink() and path.resolve() != target.resolve():
-            errors.append(f"Alias target mismatch: {name}")
-    # Validate all internal links, including report aliases created by workflows.
-    for path in root.rglob("*") if paths is None else paths:
-        if path.is_symlink() and not any(
-            x in path.relative_to(root).parts for x in (".venv", ".git", ".tests")
-        ):
+        paths = list(paths)
+    with FileLock(str(root / "data/.assets.lock")):
+        records = json.loads(manifest.read_bytes())["records"]
+        if paths is not None:
+            names = [str(Path(p).relative_to(root)) for p in paths]
+            errors.extend(f"Missing manifest record: {name}" for name in names if name not in records)
+            records = {name: records[name] for name in names if name in records}
+        targets = {}
+        for name, record in records.items():
+            path = root / name
+            target = root / record["target"]
+            if targets.setdefault(target, record["sha256"]) != record["sha256"]:
+                errors.append(f"Conflicting stored object checksums: {record['target']}")
+            try:
+                alias = os.readlink(path)
+            except FileNotFoundError:
+                errors.append(f"Missing alias: {name}")
+            except OSError as exc:
+                if exc.errno != errno.EINVAL:
+                    raise
+                # Cache writers can install a revision before the next consolidation.
+                if (Path(name).parts[:2] != ("data", "market_cache")
+                        or record["kind"] not in {"price", "cache_metadata"}):
+                    if not path.is_file() or sha256(path) != record["sha256"]:
+                        errors.append(f"Registered asset was replaced: {name}")
+            else:
+                lexical = os.path.normpath(os.path.join(path.parent, alias))
+                if lexical != str(target) and path.resolve() != target:
+                    errors.append(f"Alias target mismatch: {name}")
+        other_links = _files(root, links_only=True) if paths is None else (p for p in paths if p.is_symlink())
+        for path in other_links:
+            relative = str(path.relative_to(root))
+            if relative in records:
+                continue
             if not path.exists() or not path.resolve().is_relative_to(root):
-                errors.append(f"Broken or external link: {path.relative_to(root)}")
-    return {**_summary(records), "checked_objects": len(checked), "errors": errors}
+                errors.append(f"Broken or external link: {relative}")
+            elif _object_link(root, path) is not None:
+                errors.append(f"Unregistered object alias: {relative}")
+
+    def verify(item):
+        target, expected = item
+        try:
+            if sha256(target) != expected:
+                return f"Checksum mismatch: {target.relative_to(root)}"
+        except FileNotFoundError:
+            return f"Missing stored object: {target}"
+        return None
+
+    entries = iter(targets.items())
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        while batch := list(islice(entries, 512)):
+            errors.extend(problem for problem in pool.map(verify, batch) if problem)
+    return {**_summary(records), "checked_objects": len(targets), "errors": errors}
 
 
 def promote_historical_caches():

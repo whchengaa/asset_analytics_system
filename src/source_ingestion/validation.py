@@ -7,9 +7,10 @@ from pathlib import Path
 import re
 from urllib.parse import unquote
 
-from .media import inspect_file
-from .manifests import build_manifest
-from .paths import within
+from .evidence import approved_ocr
+from .media import inspect_file, transfer_failed
+from .manifests import build_manifest, same_asset
+from .paths import within, sha256
 from .records import parse_time, validate_capture
 
 
@@ -37,11 +38,52 @@ def outside_fences(markdown):
     return "\n".join(output)
 
 
+def _markdown_post_text(markdown):
+    """Return fenced source text by section number, excluding title, quote and OCR prose."""
+    sections = {}
+    section = marker = None
+    body = source_fence = False
+    for line in markdown.splitlines():
+        if marker:
+            if line.rstrip() == marker:
+                marker = None
+            elif source_fence:
+                sections[section][-1].append(line)
+            continue
+        if match := re.fullmatch(r"## #(\d+)", line):
+            section, body = int(match[1]), False
+        elif line == "Post Text:" and section is not None:
+            sections[section], body = [], True
+        elif line.startswith("Capture status:"):
+            body = False
+        elif match := re.match(r"^(`{3,}|~{3,})(.*)$", line):
+            marker = match[1]
+            source_fence = body and match[2].strip() == "post-body"
+            if source_fence:
+                sections[section].append([])
+    return {section: [" ".join(lines).split() for lines in blocks] for section, blocks in sections.items()}
+
+
 def validate(capture, source, entries, *, markdown=None, ocr=None):
     errors = validate_capture(capture)
     warnings = []
+    if capture.get("outside_stored_end"):
+        warnings.append(f"{len(capture['outside_stored_end'])} records exceed the stored capture-through timestamp")
+    lower = parse_time(capture["cutoff"]) if capture.get("cutoff") else None
+    upper = parse_time(capture["through"]) if capture.get("through") else None
+    if lower and upper and lower >= upper:
+        errors.append("Invalid capture window")
+    for row in capture["records"]:
+        if row.get("published_at"):
+            try:
+                instant = parse_time(row["published_at"])
+            except ValueError:
+                continue  # validate_capture reports invalid timestamps.
+            if (lower and instant <= lower) or (upper and instant > upper):
+                errors.append(f"Post outside the capture window: {row['id']}")
     ids = {r["id"] for r in capture["records"]}
     missing, expected, seen = [], [], set()
+    path_assets = {}
     for entry in entries:
         if not entry.get("post_id") or entry["post_id"] not in ids:
             errors.append(f"Manifest entry has no matching post: {entry['path']}")
@@ -50,7 +92,11 @@ def validate(capture, source, entries, *, markdown=None, ocr=None):
             errors.append(f"Duplicate source asset for a post: {entry['path']}")
         seen.add(key)
         path = within(source.root, entry["path"])
-        if not path.is_file():
+        if entry.get("asset_id"):
+            prior = path_assets.setdefault(path, entry["asset_id"])
+            if prior != entry["asset_id"]:
+                errors.append(f"Manifest path represents multiple source assets: {entry['path']}")
+        if transfer_failed(entry) or not path.is_file():
             missing.append(entry["path"])
             continue
         try:
@@ -64,12 +110,18 @@ def validate(capture, source, entries, *, markdown=None, ocr=None):
     for observed in build_manifest(capture, source):
         if not any(
             entry["post_id"] == observed["post_id"]
-            and (entry["asset_id"] == observed["asset_id"] or entry["path"] == observed["path"])
+            and same_asset(entry, observed)
             for entry in entries
         ):
             errors.append(
                 f"Captured media absent from manifest: post {observed['post_id']}, asset {observed['asset_id']}"
             )
+    for record in capture["records"]:
+        blocks = record.get("blocks")
+        if blocks:
+            body = " ".join(block["text"] for block in blocks if block["type"] == "text")
+            if body.split() != (record.get("text") or "").split():
+                errors.append(f"Ordered text does not match the captured body: {record['id']}")
     unresolved = [r["id"] for r in capture["records"] if r["verification"]["status"] != "verified"]
     undated = [r["id"] for r in capture["records"] if not r.get("published_at")]
     if unresolved:
@@ -92,16 +144,11 @@ def validate(capture, source, entries, *, markdown=None, ocr=None):
         pending_ocr = []
         for entry in entries:
             value = ocr.get("images", ocr).get(entry["path"], {})
-            if isinstance(value, str) or (
-                value
-                and (
-                    value.get("status") in {"failed", "missing"}
-                    or (
-                        value.get("text")
-                        and not (value.get("reviewed") is True and value.get("publication_text"))
-                    )
-                )
-            ):
+            path = within(source.root, entry["path"])
+            reviewed = (path.is_file() and not transfer_failed(entry) and isinstance(value, dict)
+                        and approved_ocr(value, sha256(path)))
+            if value and not reviewed and (isinstance(value, str) or value.get("text") or
+                                           value.get("publication_text") or value.get("status") in {"failed", "missing"}):
                 pending_ocr.append(entry["path"])
         if pending_ocr:
             warnings.append(f"{len(pending_ocr)} images have failed or unreviewed OCR")
@@ -125,7 +172,7 @@ def validate(capture, source, entries, *, markdown=None, ocr=None):
                         (
                             e
                             for e in candidates
-                            if e["asset_id"] == block.get("asset_id") or e["path"] == block.get("path")
+                            if same_asset(e, block)
                         ),
                         None,
                     )
@@ -137,6 +184,12 @@ def validate(capture, source, entries, *, markdown=None, ocr=None):
                     sequence.append(target)
         if actual != sequence:
             errors.append("Markdown image sequence/count differs from manifest and content blocks")
+        captured_blocks = _markdown_post_text(text)
+        for index, record in enumerate(ordered_records(capture), 1):
+            if record.get("blocks"):
+                expected_blocks = [block["text"].split() for block in record["blocks"] if block["type"] == "text"]
+                if captured_blocks.get(index) != expected_blocks:
+                    errors.append(f"Markdown text block sequence differs from capture: {record['id']}")
         if len(re.findall(r"^## #\d+$", outside_fences(text), re.M)) != len(capture["records"]):
             errors.append("Markdown post count differs from capture")
     return {
@@ -162,20 +215,29 @@ def inspect_source(source):
         meta = json.loads(marker.group(1)) if marker else {}
         if meta and meta.get("source_id") != source.id:
             continue
-        # Legacy export naming supplies an ordering, not a fabricated precise cutoff.
+        # Old exports sometimes put exact boundaries only in their header.
+        header = re.search(r"^Capture window:([^\n]*)", text, re.M | re.I)
+        if header:
+            bounds = re.findall(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})", header[1])
+            if len(bounds) == 2:
+                meta.setdefault("cutoff", bounds[0])
+                meta.setdefault("through", bounds[1])
         names = re.findall(r"\d{4}-\d{2}-\d{2}T\d{2}-\d{2}", path.name)
-        stamp = meta.get("through") or (names[-1].replace("T", " ").rsplit("-", 1) if names else None)
-        if isinstance(stamp, list):
+        stamp = meta.get("through")
+        if names and (not stamp or (len(names) == 2 and not meta.get("cutoff"))):
             from datetime import datetime
             from zoneinfo import ZoneInfo
 
-            stamp = (
-                datetime.strptime(names[-1], "%Y-%m-%dT%H-%M")
-                .replace(tzinfo=ZoneInfo(source.timezone))
-                .isoformat()
-            )
+            dates_from_name = [datetime.strptime(value, "%Y-%m-%dT%H-%M")
+                               .replace(tzinfo=ZoneInfo(source.timezone)).isoformat() for value in names]
+            stamp = stamp or dates_from_name[-1]
+            if len(dates_from_name) == 2 and not meta.get("cutoff"):
+                meta["cutoff"] = dates_from_name[0]
         if not stamp:
             continue
+        if "complete" not in meta and (path.stem.endswith("_partial") or
+                                      re.search(r"^Coverage:\s*(?:partial|unknown|incomplete)\b", text, re.M | re.I)):
+            meta["complete"] = False
         dates = []
         for value in re.findall(r"^Datetime:\s*(\S+)", text, re.M):
             try:
@@ -192,21 +254,41 @@ def inspect_source(source):
             "cutoff": None,
             "reason": "No timestamped matching export; choose a cutoff after inspecting the archive",
         }
-    end, path, newest, meta = max(exports, key=lambda row: (row[0], row[1].name))
-    if source.cutoff_policy == "latest_export_newest_post":
-        cutoff = newest
-    elif source.cutoff_policy == "latest_export_end":
-        cutoff = meta.get("through") or end.isoformat()
-    else:
+    latest = max(exports, key=lambda row: (row[0], row[3].get("complete") is not False, row[1].name))
+    # The cursor can only cross a connected series of complete intervals.
+    # A later, overlapping retry can close all or part of a previously failed run.
+    intervals = []
+    for end, path, newest, meta in exports:
+        start = parse_time(meta["cutoff"]) if meta.get("cutoff") else None
+        inconsistent = newest and ((meta.get("through") and parse_time(newest) > end) or (start and parse_time(newest) <= start))
+        intervals.append((start, end, path, newest, meta, meta.get("complete") is not False and not inconsistent))
+    intervals.sort(key=lambda row: (row[0] or row[1], row[1], row[2].name))
+    first = intervals[0]
+    through = first[0]
+    cutoff = first[4].get("cutoff")
+    gaps = []
+    for start, end, path, newest, meta, complete in intervals:
+        if not complete or (through is not None and start and start > through):
+            gaps.append((end, path))
+            continue
+        if gaps and not start:
+            gaps.append((end, path))
+            continue
+        through = max(through, end) if through else end
+        candidate = None
+        if source.cutoff_policy == "latest_export_newest_post":
+            candidate = newest or meta.get("cutoff")
+        elif source.cutoff_policy == "latest_export_end":
+            candidate = meta.get("through") or end.isoformat()
+        if candidate and (cutoff is None or parse_time(candidate) > parse_time(cutoff)):
+            cutoff = candidate
+    gaps = [str(path) for end, path in gaps if through is None or end > through]
+    if source.cutoff_policy not in {"latest_export_newest_post", "latest_export_end"}:
         cutoff = None
     return {
-        "source_id": source.id,
-        "root": str(source.root),
-        "latest_export": str(path),
-        "cutoff": cutoff,
-        "cutoff_policy": source.cutoff_policy,
-        "exclusive": True,
-        "reason": None
-        if cutoff
-        else "Review latest export for the source's precise cutoff; no timestamp guessed",
+        "source_id": source.id, "root": str(source.root), "latest_export": str(latest[1]), "latest_observed_post": latest[2], "cutoff": cutoff,
+        "cutoff_policy": source.cutoff_policy, "exclusive": True,
+        "coverage_gaps": gaps,
+        "reason": ("Partial or inconsistent capture requires replay from the last verified boundary" if gaps
+                   else None if cutoff else "Review latest export for the source's precise cutoff; no timestamp guessed"),
     }

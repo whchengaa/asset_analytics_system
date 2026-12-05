@@ -25,6 +25,7 @@ NAVY, INK, MUTED, TEAL, RED = "#eceef0", "#dedfe1", "#95999e", "#00a66b", "#ee35
 # MA150 gold, MA200 blue. Volume MA uses the pale-yellow line.
 MA_COLOURS = {200: "#2d79ed", 150: "#d0a024", 50: "#f5db94", 20: "#efa6c3", 10: "#dedfe1"}
 BB_UPPER, BB_LOWER = "#9b803a", "#47899e"
+BB_BOUND_ALPHA = 0.33
 PRICE_ACCENT = "#eb802e"
 _CONFIGURED = False
 
@@ -88,11 +89,15 @@ def plotting():
     return plt
 
 
+def _page_heading(fig, title, subtitle):
+    fig.text(0.045, 0.955, title, fontsize=12, weight="bold", color=INK)
+    fig.text(0.045, 0.925, subtitle, fontsize=8, color=MUTED)
+
+
 def page(title, subtitle=""):
     plt = plotting()
     fig = plt.figure(figsize=(11.69, 8.27), facecolor=BACKGROUND)
-    fig.text(0.045, 0.955, title, fontsize=12, weight="bold", color=INK)
-    fig.text(0.045, 0.925, subtitle, fontsize=8, color=MUTED)
+    _page_heading(fig, title, subtitle)
     return fig
 
 
@@ -158,8 +163,8 @@ def _style_chart_axis(ax, *, y_grid=True):
 def _draw_bollinger_bands(ax, x, frame, *, middle_is_ma):
     if not middle_is_ma:
         ax.plot(x, frame["BB_middle"], color=MA_COLOURS[20], linewidth=1, label="BOLL middle")
-    ax.plot(x, frame["BB_upper"], color=BB_UPPER, linewidth=1.15, label="BOLL upper")
-    ax.plot(x, frame["BB_lower"], color=BB_LOWER, linewidth=1.15, label="BOLL lower")
+    ax.plot(x, frame["BB_upper"], color=BB_UPPER, alpha=BB_BOUND_ALPHA, linewidth=1.15, label="BOLL upper")
+    ax.plot(x, frame["BB_lower"], color=BB_LOWER, alpha=BB_BOUND_ALPHA, linewidth=1.15, label="BOLL lower")
 
 
 def _draw_volume(ax, x, volume, average, colours, window):
@@ -181,7 +186,7 @@ def _draw_rsi(ax, x, rsi):
     ax.set_yticks([30, 50, 70])
 
 
-def plot_stock(report, symbol, timeframe):
+def plot_stock(report, symbol, timeframe, *, figure=None, title_suffix=""):
     from matplotlib.ticker import FuncFormatter, MaxNLocator
 
     item, config = report.by_symbol[symbol], report.config
@@ -203,7 +208,14 @@ def plot_stock(report, symbol, timeframe):
             subtitle += (
                 f"  |  Weekly observations through {pd.Timestamp(bars['Source Date'].iloc[-1]).date()}"
             )
-    fig = page(textwrap.shorten(f"{symbol}  |  {item.name}", width=70, placeholder="..."), subtitle)
+    suffix = f"  |  {title_suffix}" if title_suffix else ""
+    title = textwrap.shorten(f"{symbol}  |  {item.name}", width=70 - len(suffix), placeholder="...") + suffix
+    if figure is None:
+        fig = page(title, subtitle)
+    else:
+        fig = figure
+        fig.set_facecolor(BACKGROUND)
+        _page_heading(fig, title, subtitle)
     if bars.empty:
         fig.text(0.06, 0.69, "No completed price bars available", fontsize=17, color=RED)
         message = record.get("Notes") or "No completed weekly observations are available yet."
@@ -580,6 +592,22 @@ def chart_page_plan(charts, capacity, first_page):
     return plan
 
 
+def packed_chart_placement(sheet_size, chart_size, capacity, count, slot):
+    """Return the scale and translation from a chart page into its sheet slot."""
+    columns, rows = {1: (1, 1), 4: (2, 2), 9: (3, 3), 12: (4, 3)}[capacity]
+    if capacity == 4 and count < 3:
+        columns, rows = count, 1
+    sheet_width, sheet_height = sheet_size
+    chart_width, chart_height = chart_size
+    row, column = divmod(slot, columns)
+    width, height = sheet_width / columns, sheet_height / rows
+    x, y = column * width, sheet_height - (row + 1) * height
+    if capacity == 4 and count == 3 and slot == 2:
+        x = (sheet_width - width) / 2
+    scale = min(width / chart_width, height / chart_height)
+    return scale, x + (width - chart_width * scale) / 2, y + (height - chart_height * scale) / 2
+
+
 def pack_chart_pages(source, destination, intro_count, charts, capacity, plan, individual=None):
     """Add category dividers and impose complete vector charts without headings.
 
@@ -601,7 +629,6 @@ def pack_chart_pages(source, destination, intro_count, charts, capacity, plan, i
         if individual is not None:
             return PdfReader(individual[offset]).pages[0]
         return reader.pages[intro_count + offset]
-    columns, rows = {1: (1, 1), 4: (2, 2), 9: (3, 3), 12: (4, 3)}[capacity]
     first_chart = get_chart(*charts[0])
     size = (
         (float(first_chart.mediabox.width) / 72, float(first_chart.mediabox.height) / 72)
@@ -625,21 +652,11 @@ def pack_chart_pages(source, destination, intro_count, charts, capacity, plan, i
         finally:
             plt.close(fig)
         sheet = writer.add_page(PdfReader(buffer).pages[0])
-        sheet_width, sheet_height = float(sheet.mediabox.width), float(sheet.mediabox.height)
-        sheet_columns, sheet_rows = columns, rows
-        if capacity == 4 and 0 < len(batch) < 3:
-            sheet_columns, sheet_rows = len(batch), 1
+        sheet_size = float(sheet.mediabox.width), float(sheet.mediabox.height)
         for slot, (item, timeframe) in enumerate(batch):
-            row, column = divmod(slot, sheet_columns)
-            w, h = sheet_width / sheet_columns, sheet_height / sheet_rows
-            x, y = column * w, sheet_height - (row + 1) * h
-            if capacity == 4 and len(batch) == 3 and slot == 2:
-                x = (sheet_width - w) / 2
             chart = get_chart(item, timeframe)
-            chart_width, chart_height = float(chart.mediabox.width), float(chart.mediabox.height)
-            scale = min(w / chart_width, h / chart_height)
-            tx = x + (w - chart_width * scale) / 2
-            ty = y + (h - chart_height * scale) / 2
+            chart_size = float(chart.mediabox.width), float(chart.mediabox.height)
+            scale, tx, ty = packed_chart_placement(sheet_size, chart_size, capacity, len(batch), slot)
             sheet.merge_transformed_page(chart, Transformation().scale(scale).translate(tx, ty))
         sheet.compress_content_streams()
     # Merged pages can duplicate shared font resources; keep dense reports small.
@@ -745,7 +762,10 @@ def export_report(report):
     timeframes = c.export_timeframes or (c.timeframe,)
     items = ordered_instruments(report.instruments)
     stamp = report.now.tz_convert("Asia/Hong_Kong").strftime("%Y%m%d_%H%M%S")
-    destination = c.output_dir / f"market_report_{stamp}"
+    from .paths import OUTPUT_DIR, run_root
+    managed = c.output_dir == OUTPUT_DIR
+    destination = (run_root("market-report") / pd.Timestamp.now(tz="UTC").strftime("%Y%m%dT%H%M%S%fZ")
+                   if managed else c.output_dir / f"market_report_{stamp}")
     base, suffix = destination, 1
     while True:
         try:
@@ -940,6 +960,16 @@ def export_report(report):
         ],
         "outputs": outputs,
     }
+    if managed:
+        from .publications import publish_formats
+
+        family = "weekly" if list(timeframes) == ["weekly"] else "daily"
+        edition = report.now.tz_convert("Asia/Hong_Kong").date().isoformat()
+        published = publish_formats({fmt: outputs[fmt] for fmt in ("pdf", "html") if fmt in outputs},
+                                    family=family, edition=edition, title="market-chart-report",
+                                    run_id=destination.name, provenance={"cutoff": report.now.isoformat(),
+                                                                        "timeframes": list(timeframes)})
+        outputs.update({"published_" + fmt: str(path) for fmt, path in published.items()})
     atomic_json(destination / "manifest.json", manifest)
     return outputs
 
@@ -1116,7 +1146,7 @@ def plot_research_period(frame, request, *, dates=None, config=None):
                     arrowprops={"arrowstyle": "->", "color": color, "lw": .9}, zorder=12)
         details = f"{n}   {marker['date']}   {marker['text']}"
         if marker["kind"] not in {"indicator", "buy", "sell"}:
-            details += f" · {format_price(y)}"
+            details += f" · {marker.get('price_label', format_price(y))}"
         fig.text(.055 + .46 * ((n - 1) % 2), (footer_height - .30 - .25 * ((n - 1) // 2)) / height,
                  details, color=color, fontsize=8.5)
     for ax in axes:

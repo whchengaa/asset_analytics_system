@@ -8,8 +8,12 @@ import tomllib
 import numpy as np
 import pandas as pd
 
-from .metrics import metric_definition
+from .metrics import FUNDAMENTAL_METRICS, metric_definition
+from .candle_reversal import CandleReversalSettings
 from .levels import LevelSettings
+from .patterns import PATTERN_ASSET_LABELS, PatternSettings
+from .stage2 import Stage2Settings
+from .trader_screen import TraderSettings
 
 OPERATORS = {">": gt, ">=": ge, "<": lt, "<=": le, "==": eq, "!=": ne}
 
@@ -96,12 +100,17 @@ class Screen:
     limit: int | None
     raw: dict
     levels: LevelSettings | None = None
+    patterns: PatternSettings | None = None
+    candle_reversal: CandleReversalSettings | None = None
+    stage2: Stage2Settings | None = None
+    trader: TraderSettings | None = None
 
 
 def load_screen(path):
     with Path(path).open("rb") as stream:
         raw = tomllib.load(stream)
-    if set(raw) - {"name", "filter", "markets", "asset_types", "rank", "limit", "levels"}:
+    if set(raw) - {"name", "filter", "markets", "asset_types", "rank", "limit", "levels", "patterns",
+                   "candle_reversal", "stage2", "trader"}:
         raise ValueError("Unknown screen settings")
     name = raw.get("name", Path(path).stem)
     if not isinstance(name, str) or not name.strip():
@@ -127,17 +136,44 @@ def load_screen(path):
     metrics = set()
     rule = raw.get("filter")
     levels = None
+    patterns = None
+    candle_reversal = None
+    stage2 = None
+    trader = None
+    settings = ("filter", "levels", "patterns", "candle_reversal", "stage2", "trader")
+    if sum(key in raw for key in settings) != 1:
+        raise ValueError("Define exactly one screen type: " + ", ".join(f"[{key}]" for key in settings))
     if "levels" in raw:
-        if "filter" in raw or "rank" in raw:
+        if "rank" in raw:
             raise ValueError("A [levels] screen uses directional proximity for filtering and ranking")
         levels = LevelSettings.from_config(raw["levels"])
+    elif "patterns" in raw:
+        asset_types = selections[1]
+        if ("rank" in raw or len(selections[0]) != 1 or not asset_types
+                or len(set(asset_types)) != len(asset_types) or set(asset_types) - PATTERN_ASSET_LABELS.keys()):
+            raise ValueError("A [patterns] screen requires one market and distinct stock or etf asset types")
+        patterns = PatternSettings.from_config(raw["patterns"])
+    elif "candle_reversal" in raw:
+        markets, asset_types = selections
+        if ("rank" in raw or limit is not None or asset_types != ("stock",)
+                or not markets or len(set(markets)) != len(markets) or set(markets) - {"US", "HK"}):
+            raise ValueError("A [candle_reversal] screen uses distinct US or HK markets and stocks")
+        candle_reversal = CandleReversalSettings.from_config(raw["candle_reversal"])
+    elif "stage2" in raw:
+        if "rank" in raw or limit is not None or selections != [("US",), ("stock",)]:
+            raise ValueError("A [stage2] screen uses the US stock universe without a rank or limit override")
+        stage2 = Stage2Settings.from_config(raw["stage2"])
+    elif "trader" in raw:
+        if "rank" in raw or limit is not None or selections != [("US",), ("stock",)]:
+            raise ValueError("A [trader] screen uses the US stock universe without a rank or limit override")
+        trader = TraderSettings.from_config(raw["trader"])
     else:
         validate_rule(rule, metrics)
     if rank:
         metric_definition(rank["metric"])
         metrics.add(rank["metric"])
     return Screen(name, rule, tuple(sorted(metrics)), *selections, rank.get("metric"),
-                  descending, group, limit, raw, levels)
+                  descending, group, limit, raw, levels, patterns, candle_reversal, stage2, trader)
 
 
 def _values(operand, frame, allow_stale):
@@ -148,7 +184,7 @@ def _values(operand, frame, allow_stale):
             return left - right
         return (left / right.where(right.ne(0))).replace([np.inf, -np.inf], np.nan)
     timeframe = operand.split(".", 1)[0]
-    statuses = frame[f"{timeframe}.status"]
+    statuses = frame[f"{operand if operand in FUNDAMENTAL_METRICS else timeframe}.status"]
     allowed = {"fresh", "stale"} if allow_stale else {"fresh"}
     return frame[operand].astype("float64").where(statuses.isin(allowed))
 
@@ -197,7 +233,9 @@ def screen_results(screen, frame, *, allow_stale=False):
     matches = frame.loc[result.fillna(False)].copy()
     if screen.rank:
         matches["rank_value"] = _values(screen.rank, matches, allow_stale)
-        matches = matches.sort_values("rank_value", ascending=not screen.descending, kind="stable")
+        rankable = np.isfinite(matches["rank_value"])
+        frame.loc[matches.index[~rankable], "result"] = "unresolved"
+        matches = matches.loc[rankable].sort_values("rank_value", ascending=not screen.descending, kind="stable")
         values = matches["rank_value"]
         if screen.rank_by:
             values = matches.groupby(screen.rank_by, dropna=False)["rank_value"]

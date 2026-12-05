@@ -161,6 +161,71 @@ class SourceTests(unittest.TestCase):
         self.assertEqual([r["id"] for r in capture["records"]], ["2"])
         self.assertEqual([e["post_id"] for e in entries], ["2"])
 
+    def test_stored_window_conflict_and_retry_recover_cursor(self):
+        src = replace(self.source, export_glob="test_*.md", cutoff_policy="latest_export_end")
+        start, end = "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z"
+        future = {"url": "https://x.com/a/status/123", "datetime": "2026-01-10T00:00:00Z"}
+        envelope = dict(cutoff=start, through=end, coverage="complete", records=[future])
+        with self.assertRaisesRegex(ValueError, "exceeds"):
+            load_capture(self.json("input.json", envelope), src, through="2026-01-10T00:00:00Z")
+        result = process(src, self.json("input.json", envelope), output=self.root / "test_failed.md",
+                         work_dir=self.root / "attempt")
+        self.assertEqual(result["posts"], 0)
+        self.assertFalse(result["complete"])
+        self.assertEqual(inspect_source(src)["cutoff"], start)
+        envelope["records"] = []
+        result = process(src, self.json("retry.json", envelope), output=self.root / "test_retry.md",
+                         work_dir=self.root / "retry")
+        self.assertTrue(result["complete"])
+        self.assertEqual(inspect_source(src)["cutoff"], end)
+        self.assertEqual(inspect_source(src)["coverage_gaps"], [])
+
+    def test_conflicting_existing_image_is_unavailable_after_manifest_reload(self):
+        self.image()
+        entry = self.entry(status="conflict", error="Existing bytes differ")
+        entries = read_manifest(self.json("transfers.json", {"assets": [entry]}), self.source)
+        capture = self.capture()
+        rendered, result = render(capture, self.source, entries, self.root / "out.md")
+        self.assertNotIn("![", rendered)
+        self.assertIn("Unresolved image transfer (conflict)", rendered)
+        self.assertEqual(result["embedded_images"], 0)
+        self.assertEqual(validate(capture, self.source, entries)["missing_images"], [entry["path"]])
+
+    def test_partial_interval_is_recoverable_by_two_overlapping_retries(self):
+        src = replace(self.source, export_glob="test*.md", cutoff_policy="latest_export_end")
+
+        def write(name, first, last, complete):
+            date = lambda d: f"2026-01-{d:02d}T00:00:00Z"
+            meta = {"source_id": src.id, "cutoff": date(first), "through": date(last), "complete": complete}
+            (self.root / f"test{name}.md").write_text("<!-- source-ingestion: " + json.dumps(meta) + " -->")
+
+        write("original",1,10,False)
+        write("later",11,15,True)
+        self.assertEqual(inspect_source(src)["cutoff"], "2026-01-01T00:00:00Z")
+        write("retry1",1,7,True)
+        self.assertEqual(inspect_source(src)["cutoff"], "2026-01-07T00:00:00Z")
+        write("retry2",7,11,True)
+        self.assertEqual(inspect_source(src)["cutoff"], "2026-01-15T00:00:00Z")
+        self.assertFalse(inspect_source(src)["coverage_gaps"])
+
+    def test_old_normalized_empty_browser_detail_replays_as_unresolved(self):
+        capture = self.capture()
+        record = capture["records"][0]
+        record.update(text="", verification={"status":"verified","basis":"browser_detail","matched_id":record["id"],
+                                            "opening_matches":True,"expanded":True})
+        path = self.json("normalized.json",capture)
+        original = path.read_bytes()
+        self.assertEqual(load_capture(path,self.source)["records"][0]["verification"]["status"],"unresolved")
+        self.assertEqual(path.read_bytes(),original)
+
+    def test_quote_evidence_is_bound_to_its_own_identity_and_date(self):
+        row = dict(url="https://x.com/a/status/123", quoteUrl="https://x.com/b/status/222", fullQuoteText="detail",
+                   quoteVerification={"status": "verified", "basis": "browser_detail", "matched_id": "999",
+                                      "opening_matches": True, "expanded": True}, quoteDate="2026-01-01T00:00:00Z")
+        self.assertEqual(normalize(row)["quote"]["verification"]["status"], "unresolved")
+        row["quoteVerification"]["matched_id"] = "222"
+        self.assertEqual(normalize(row)["quote"]["verification"]["status"], "verified")
+
     def test_rendered_ui_cleanup_keeps_numbers(self):
         text, quote = split_rendered(
             "Person\n@a\n·\n2h\nRevenue\n2026\n100\n6:52 pm · 11 Jul 2026\nViews\n123"
@@ -186,14 +251,16 @@ class SourceTests(unittest.TestCase):
             "expanded": True,
         }
         self.assertEqual(
-            normalize({"url": "https://x.com/a/status/123", "verification": evidence})["verification"][
+            normalize({"url": "https://x.com/a/status/123", "datetime": "2026-01-01T00:00:00Z",
+                       "mainText": "opening text", "verification": evidence})["verification"][
                 "status"
             ],
             "verified",
         )
         evidence["matched_id"] = "999"
         self.assertEqual(
-            normalize({"url": "https://x.com/a/status/123", "verification": evidence})["verification"][
+            normalize({"url": "https://x.com/a/status/123", "datetime": "2026-01-01T00:00:00Z",
+                       "mainText": "opening text", "verification": evidence})["verification"][
                 "status"
             ],
             "unresolved",
@@ -389,6 +456,7 @@ class SourceTests(unittest.TestCase):
         self.image()
         self.image("images/b.png")
         capture = self.capture()
+        capture["records"][0]["text"] = "Before\n\nAfter"
         capture["records"][0]["blocks"] = [
             {"type": "text", "text": "Before"},
             {"type": "image", "asset_id": "b"},
@@ -414,6 +482,12 @@ class SourceTests(unittest.TestCase):
         self.assertIn("Reviewed excerpt and summary", text)
         self.assertNotIn("raw article", text)
         self.assertEqual(validate(capture, self.source, entries, markdown=output)["errors"], [])
+        output.write_text(text.replace("After", "Edited"))
+        self.assertIn("Markdown text block sequence differs from capture: 123",
+                      validate(capture, self.source, entries, markdown=output)["errors"])
+        capture["records"][0]["blocks"][2]["text"] = "Edited"
+        self.assertIn("Ordered text does not match the captured body: 123",
+                      validate(capture, self.source, entries)["errors"])
 
     def test_stale_ocr_not_published(self):
         self.image()

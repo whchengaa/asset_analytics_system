@@ -1,0 +1,14 @@
+# Optional leadership alert. The volume comparator is the preceding,
+# nonoverlapping 15-session mean. A new entry requires a separate base.
+name = "us_ryan_ants_proxy"
+markets = ["US"]
+asset_types = ["stock"]
+
+[filter]
+all = [
+  { metric = "daily.up_days_15", op = ">=", value = 0.80 },
+  # The metric subtracts 1 from the price ratio. 1.20 - 1 in binary64
+  # is the value below, so a price move from $50 to $60 qualifies.
+  { metric = "daily.return_15", op = ">=", value = 0.19999999999999996 },
+  { metric = "daily.quiet_volume_15", op = ">=", value = 1.25 },
+]

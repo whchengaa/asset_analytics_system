@@ -120,3 +120,18 @@ prefix = "substack_following"
 export_glob = "substack_following_*.md"
 timezone = "Asia/Hong_Kong"
 cutoff_policy = "manual_review_latest_export"
+
+[fund_activity.sec-13f]
+catalog = "https://www.sec.gov/data-research/sec-markets-data/form-13f-data-sets"
+index = "https://www.sec.gov/Archives/edgar/full-index/"
+archives = "https://www.sec.gov/Archives/"
+
+[fund_activity.sec-nport]
+catalog = "https://www.sec.gov/data-research/sec-markets-data/form-n-port-data-sets"
+
+[fund_activity.ark]
+url = "https://etfs.ark-funds.com/hubfs/idt/trades/ARK_Trades.xls"
+
+[fund_activity.ishares]
+ITOT = "https://www.ishares.com/us/products/239724/ishares-core-s-p-total-u-s-stock-market-etf/latest-holdings.csv"
+IVV = "https://www.ishares.com/us/products/239726/ishares-core-s-p-500-etf/latest-holdings.csv"

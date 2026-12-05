@@ -16,7 +16,10 @@ dependencies = [
 
 [project.optional-dependencies]
 reports = ["reportlab>=4,<5", "lxml>=5,<7"]
-sources = ["beautifulsoup4>=4.12,<5"]
+sources = [
+    "beautifulsoup4>=4.12,<5",
+    "xlrd>=2.0.2,<3",
+]
 dev = ["ruff>=0.9,<1"]
 
 [project.scripts]

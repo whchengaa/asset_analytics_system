@@ -14,7 +14,7 @@ from .instruments import Instrument
 from .market_caps import USD_FX_SYMBOLS, market_cap_frame
 from .metrics import MARKET_CAP_USD
 from .network import DownloadPaused, NetworkGuard
-from .paths import PROJECT_DIR
+from .paths import PROJECT_DIR, run_root
 from .provider import YahooProvider
 from .storage import atomic_csv
 from .utils import atomic_json
@@ -61,7 +61,7 @@ def update_stocks(config, *, root=PROJECT_DIR, provider_factory=YahooProvider, p
                   refresh_stock_prices=True):
     root = Path(root).resolve()
     now = utc_timestamp()
-    folder = root / "output/research/market_coverage" / (now.strftime("%Y%m%dT%H%M%S%fZ") + "_stocks")
+    folder = run_root("market-coverage", root) / (now.strftime("%Y%m%dT%H%M%S%fZ") + "_stocks")
     settings = report_config(config, root, now)
     guard = NetworkGuard(config.rate_limit, root / "data/ingestion")
     registry_path = config.registry_path(root)

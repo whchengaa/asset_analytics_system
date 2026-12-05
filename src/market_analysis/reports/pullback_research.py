@@ -13,21 +13,47 @@ import hashlib
 import io
 import json
 import math
-from collections import defaultdict
-from copy import copy
 from pathlib import Path
-
-import pandas as pd
 
 from ..cache import CacheStore
 from ..config import ReportConfig
 from ..instruments import Instrument
+from ..market_caps import USD_FX_SYMBOLS, convert_to_usd
 from ..paths import PROJECT_DIR
-from ..prices import price_frame, repair_split_prices
+from ..prices import average_volume, price_frame, repair_split_prices, simple_atr
 from ..utils import atomic_json
 
 
-def prepare(manifest_path: Path, destination: Path):
+def _run_fx_quotes(matches):
+    """Index the rates pinned to this screen run by their own currency route."""
+    rates = {}
+    for row in matches:
+        currency = row.get("fundamental.currency")
+        symbol = row.get("fundamental.fx_symbol")
+        if not symbol or symbol != USD_FX_SYMBOLS.get(currency):
+            continue
+        rate = row.get("fundamental.fx_rate")
+        if _numeric(rate) and float(rate) > 0 and row.get("fundamental.fx_date"):
+            rates.setdefault(currency, set()).add((symbol, float(rate), row["fundamental.fx_date"]))
+    return rates
+
+
+def turnover_usd(local, currency, rates, expected):
+    observations = rates.get(currency, set()) if currency != "USD" else set()
+    current = {quote for quote in observations if quote[2] == expected}
+    candidates = current or observations
+    symbol, rate, date = next(iter(candidates)) if len(candidates) == 1 else (None, None, None)
+    usd, status = convert_to_usd(local, currency, fx_currency=currency, fx_symbol=symbol, units_per_usd=rate,
+                                 observed_on=date, expected_on=expected)
+    if len(candidates) > 1:
+        status = "ambiguous_fx"
+    return (usd if status in {"fresh", "not_required"} else None), {
+        "status": status, "currency": currency, "symbol": symbol, "units_per_usd": rate,
+        "observed_on": date, "expected_on": expected,
+    }
+
+
+def prepare_records(manifest_path: Path):
     manifest = json.loads(manifest_path.read_text())
     rows = {}
     for folder in manifest["source_runs"].values():
@@ -36,12 +62,17 @@ def prepare(manifest_path: Path, destination: Path):
         expected = run.get("output_sha256", {}).get("matches.csv")
         if expected and hashlib.sha256(content).hexdigest() != expected:
             raise ValueError("Saved screen checksum mismatch")
-        rows.update({r["symbol"]: r for r in csv.DictReader(io.StringIO(content.decode()))})
+        fx_dates = run.get("snapshot", {}).get("expected_dates", {}).get("FX", [])
+        matches = list(csv.DictReader(io.StringIO(content.decode())))
+        rates = _run_fx_quotes(matches)
+        for row in matches:
+            row["expected_fx_date"] = fx_dates[0] if fx_dates else None
+            rows[row["symbol"]] = row, rates
     store = CacheStore(ReportConfig(data_mode="cache_only"))
     records = []
     for group in manifest["groups"]:
         for s in group["stocks"]:
-            row = rows[s["symbol"]]
+            row, rates = rows[s["symbol"]]
             metrics = {
                 k.split(".", 1)[1]: float(v)
                 for k, v in row.items()
@@ -50,9 +81,9 @@ def prepare(manifest_path: Path, destination: Path):
             record = dict(s, topic=group["topic"], group_start=group["start_page"], metrics=metrics)
             try:
                 item = Instrument(s["symbol"], s["company"], s["market"], s["currency"])
-                raw, meta = store.load(item)
-                if meta["sha256"] != s["source_sha256"]:
-                    raise ValueError("Current cache revision differs from original chart")
+                if row.get("source_sha256") != s["source_sha256"]:
+                    raise ValueError("Chart and screen price revisions differ")
+                raw = store.load_revision(item, s["source_sha256"])
                 raw = raw.loc[: s["price_date"]]
                 repaired, _ = repair_split_prices(raw)
                 bars = price_frame(repaired, "adjusted")
@@ -61,21 +92,18 @@ def prepare(manifest_path: Path, destination: Path):
                     raise ValueError("Adjusted close differs from saved screen")
                 if str(bars.index[-1].date()) != s["price_date"]:
                     raise ValueError("Last price date mismatch")
-                prev = bars.Close.shift()
-                tr = pd.concat(
-                    [bars.High - bars.Low, (bars.High - prev).abs(), (bars.Low - prev).abs()], axis=1
-                ).max(axis=1)
+                local_turnover = (bars.Close * bars.Volume).rolling(20).mean().iloc[-1]
+                usd_turnover, record["turnover_fx"] = turnover_usd(local_turnover, s["currency"], rates,
+                                                                  row["expected_fx_date"])
+                if usd_turnover is not None:
+                    metrics["turnover_usd_20"] = usd_turnover
                 record["metrics"].update(
                     return_5=100 * (close / float(bars.Close.iloc[-6]) - 1),
                     high_5=float(bars.High.iloc[-5:].max()),
                     low_5=float(bars.Low.iloc[-5:].min()),
                     high_20=float(bars.High.iloc[-20:].max()),
-                    atr14=float(tr.iloc[-14:].mean()),
-                    volume_ratio=float(bars.Volume.iloc[-1] / bars.Volume.iloc[-50:].mean()),
-                    turnover_usd_20=float(
-                        (bars.Close * bars.Volume).iloc[-20:].mean()
-                        * float(row.get("fundamental.fx_rate") or 1)
-                    ),
+                    atr14=float(simple_atr(bars, 14).iloc[-1]),
+                    volume_ratio=float(bars.Volume.iloc[-1] / average_volume(bars.Volume, 50, include_current=True, min_periods=1).iloc[-1]),
                     week_rsi=float(row.get("weekly.rsi_14") or "nan"),
                     week_sma_10=float(row.get("weekly.sma_10") or "nan"),
                     week_sma_20=float(row.get("weekly.sma_20") or "nan"),
@@ -85,7 +113,13 @@ def prepare(manifest_path: Path, destination: Path):
                 record["price_verification"] = str(error)
             record["metrics"] = {k: v for k, v in record["metrics"].items() if math.isfinite(v)}
             records.append(record)
-    atomic_json(destination, {"manifest": str(manifest_path), "records": records})
+    return {"manifest": str(manifest_path), "turnover_method_version": 2, "records": records}
+
+
+def prepare(manifest_path: Path, destination: Path):
+    data = prepare_records(manifest_path)
+    atomic_json(destination, data)
+    records = data["records"]
     print(json.dumps({"records": len(records), "verified": sum("high_5" in s["metrics"] for s in records)}))
 
 
@@ -138,10 +172,38 @@ def theme_key(topic):
     return "other"
 
 
-def score_records(data, editorial):
+def score_records(data, editorial, *, manifest_path=None):
     records = data["records"]
+    if any(s.get("currency") not in {None, "USD"} and "turnover_usd_20" in s["metrics"]
+           and "turnover_fx" not in s for s in records):
+        # Older prepared inputs multiplied by local units per USD. Rebuild from
+        # original bytes before assigning new scores. Saved issued ranks can
+        # still be read directly to reproduce an earlier edition.
+        source = manifest_path or data.get("manifest")
+        path = Path(source) if source else None
+        if path is not None and not path.is_absolute() and not path.is_file():
+            path = next((base / path for base in (PROJECT_DIR, PROJECT_DIR.parent) if (base / path).is_file()), None)
+        if path is None or not path.is_file():
+            raise ValueError("Legacy turnover requires the original chart manifest to prepare corrected metrics")
+        prepared = {s["symbol"]: s for s in prepare_records(path)["records"]}
+        if any(s["symbol"] not in prepared or s.get("source_sha256") != prepared[s["symbol"]].get("source_sha256")
+               for s in records):
+            raise ValueError("Legacy records do not match the price revisions in the chart manifest")
+        for s in records:
+            corrected = prepared[s["symbol"]]
+            s["metrics"].pop("turnover_usd_20", None)
+            s["turnover_fx"] = corrected.get("turnover_fx", {"status": "unavailable"})
+            if "turnover_usd_20" in corrected["metrics"]:
+                s["metrics"]["turnover_usd_20"] = corrected["metrics"]["turnover_usd_20"]
     for s in records:
         m = s["metrics"]
+        required = ("close", "rsi_14", "return_5", "sma_10", "sma_20", "atr14", "volume_ratio", "turnover_usd_20")
+        missing = [field for field in required if not _numeric(m.get(field))]
+        if missing:
+            s.update(score=None, grade="Unrated", rank=None, ranking_status="unavailable",
+                     ranking_reason="Missing " + ", ".join(missing))
+            continue
+        s["ranking_status"] = "ranked"
         c = m["close"]
         r = m["rsi_14"]
         ret = m["return_5"]
@@ -232,7 +294,7 @@ def score_records(data, editorial):
             else "Conditional upward bias"
         )
     ordered = sorted(
-        records,
+        (s for s in records if s["ranking_status"] == "ranked"),
         key=lambda s: (
             -s["score"],
             -s["components"]["evidence"],
@@ -256,7 +318,7 @@ if __name__ == "__main__":
         prepare(args.manifest, args.data)
     else:
         records, top = score_records(
-            json.loads(args.data.read_text()), json.loads(args.editorial.read_text())
+            json.loads(args.data.read_text()), json.loads(args.editorial.read_text()), manifest_path=args.manifest
         )
         atomic_json(
             args.data.with_name("ranked.json"), {"records": records, "top20": [s["symbol"] for s in top]}

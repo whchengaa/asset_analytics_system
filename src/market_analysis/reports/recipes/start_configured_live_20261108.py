@@ -7,7 +7,6 @@ Yahoo jobs and no recurring/background scheduler are created.
 
 import json
 import math
-from pathlib import Path
 import subprocess
 import sys
 import time
@@ -22,7 +21,7 @@ def main():
     config = load_universe_config()
     output = (
         PROJECT_DIR
-        / "output/research/market_coverage"
+        / "output/runs/market-coverage"
         / ("live_start_" + utc_timestamp().strftime("%Y%m%dT%H%M%S%fZ"))
     )
     output.mkdir(parents=True)
@@ -59,7 +58,7 @@ def main():
                 completed = subprocess.run(command, cwd=PROJECT_DIR, stdout=stream, stderr=subprocess.STDOUT)
             candidates = [
                 p
-                for p in (PROJECT_DIR / "output/research/market_coverage").glob("20*/run.json")
+                for p in (PROJECT_DIR / "output/runs/market-coverage").glob("20*/run.json")
                 if p.stat().st_mtime >= started
             ]
             report_path = max(candidates, key=lambda p: p.stat().st_mtime) if candidates else None

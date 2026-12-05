@@ -110,7 +110,7 @@ asset_type = "crypto"
 mode = "list"
 # CoinGecko overall ranks 1-100 only; 75 verified Yahoo USD matches after exclusions.
 # Excludes stablecoins, yield-bearing stablecoins and gold-backed tokens.
-# Ranked snapshot and matching evidence: /Users/calvin/Documents/investment-analysis/asset_analytics_system/output/research/market_coverage/crypto_top100_20261108T081501Z/coingecko_top100_filtered_yahoo.csv
+# Ranked snapshot and matching evidence: /Users/calvin/Documents/investment-analysis/asset_analytics_system/output/runs/market-coverage/crypto_top100_20261108T081501Z/coingecko_top100_filtered_yahoo.csv
 symbols = [
   "BTC-USD",
   "ETH-USD",

@@ -8,13 +8,16 @@ from pathlib import Path
 import re
 from urllib.parse import quote
 
+from .media import transfer_failed
+from .evidence import approved_ocr
+from .manifests import same_asset
 from .paths import sha256, within
 from .records import parse_time
 
 
-def fenced(text):
+def fenced(text, language="text"):
     marker = "`" * max(3, 1 + max((len(s) for s in re.findall(r"`+", text)), default=0))
-    return f"{marker}text\n{text}\n{marker}"
+    return f"{marker}{language}\n{text}\n{marker}"
 
 
 def ordered_records(capture):
@@ -39,11 +42,12 @@ def ocr_publication(entry, root, ocr):
         return "OCR requires review: stored text does not match this image's checksum."
     # OCR is a review artifact. Published text is explicitly reviewed and may be
     # an excerpt/summary rather than full third-party article transcription.
-    if value.get("reviewed") is True and value.get("publication_text"):
+    approved = approved_ocr(value, value["sha256"])
+    if approved:
         prefix = "Image text (manually reviewed)"
         if value.get("status") == "failed":
             prefix = f"Vision OCR failed ({value.get('error') or 'unknown error'}); manually reviewed visible text"
-        return prefix + ":\n\n" + value["publication_text"]
+        return prefix + ":\n\n" + approved[1]
     if value.get("status") == "failed":
         return f"OCR failed ({value.get('error') or 'unknown error'}); image retained, no transcription published."
     if value.get("status") == "missing":
@@ -53,7 +57,10 @@ def ocr_publication(entry, root, ocr):
     return ""
 
 
-def render(capture, source, entries, output, ocr=None):
+def render(capture, source, entries, output, ocr=None, *, validation=None):
+    if validation is None:
+        from .validation import validate
+        validation = validate(capture, source, entries, ocr=ocr)
     output = Path(output).resolve()
     records = ordered_records(capture)
     by_post = {}
@@ -66,12 +73,16 @@ def render(capture, source, entries, output, ocr=None):
         f"Source URL: {capture.get('source_url') or source.url}",
         f"Capture window: {capture.get('cutoff') or 'unknown'} (exclusive) through {capture.get('through') or 'unknown'} (inclusive).",
         f"Posts captured: {len(records)}. Ordered oldest first.",
-        f"Coverage: {capture.get('coverage', 'unknown')}. {capture.get('coverage_note', '')}",
+        f"Coverage: {'complete' if validation['complete'] else 'partial'}. {capture.get('coverage_note', '')}",
+        *[f"Coverage gap: {warning}" for warning in validation["warnings"]],
         "",
     ]
 
     def image_block(entry, number):
         path = within(source.root, entry["path"])
+        if transfer_failed(entry):
+            missing.append(entry)
+            return [f"Unresolved image transfer ({entry['status']}): {entry['path']}", ""]
         if not path.is_file() or not path.stat().st_size:
             missing.append(entry)
             return [f"Unresolved image: {entry['url'] or entry['path']}", ""]
@@ -100,15 +111,16 @@ def render(capture, source, entries, output, ocr=None):
         post_entries = by_post.get(record["id"], [])
         emitted = set()
         if record.get("blocks"):
+            lines += ["Post Text:", ""]
             for block in record["blocks"]:
                 if block["type"] == "text":
-                    lines += [fenced(block["text"]), ""]
+                    lines += [fenced(block["text"], "post-body"), ""]
                 elif block["type"] == "image":
                     found = next(
                         (
                             e
                             for e in post_entries
-                            if e["asset_id"] == block.get("asset_id") or e["path"] == block.get("path")
+                            if same_asset(e, block)
                         ),
                         None,
                     )
@@ -168,6 +180,8 @@ def render(capture, source, entries, output, ocr=None):
                 "",
             ]
     metadata = {
+        "complete": validation["complete"],
+        "warnings": validation["warnings"],
         "source_id": source.id,
         "cutoff": capture.get("cutoff"),
         "through": capture.get("through"),

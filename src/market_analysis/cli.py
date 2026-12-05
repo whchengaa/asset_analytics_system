@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import sys
 
-from .paths import CONFIG_DIR, project_output
+from .paths import CONFIG_DIR, OUTPUT_DIR, project_output, run_root, workflow_root
 from .workflows import create_report, load_config
 
 
@@ -96,6 +96,18 @@ def build_parser():
     from .discovery.cli import add_commands as add_discovery_commands
 
     add_discovery_commands(commands)
+    from .fundamentals.cli import add_commands as add_fundamentals_commands
+
+    add_fundamentals_commands(commands)
+    from .fund_activity.cli import add_commands as add_fund_activity_commands
+
+    add_fund_activity_commands(commands)
+    from .qualitative.cli import add_commands as add_knowledge_commands
+
+    from . import publications
+
+    publications.add_commands(commands)
+    add_knowledge_commands(commands)
     return parser
 
 
@@ -105,14 +117,25 @@ def main(argv=None):
     if argv and argv[0] == "render":
         from .reports.render import main as render
 
-        before = sys.argv
-        try:
-            sys.argv = ["market-analysis render", *argv[1:]]
-            render()
-            return 0
-        finally:
-            sys.argv = before
+        render(argv[1:])
+        return 0
     args = build_parser().parse_args(argv)
+    if args.command == "outputs":
+        from . import publications
+
+        return publications.run(args)
+    if args.command == "knowledge":
+        from .qualitative.cli import run
+
+        return run(args)
+    if args.command == "fund-activity":
+        from .fund_activity.cli import run
+
+        return run(args)
+    if args.command == "fundamentals":
+        from .fundamentals.cli import run
+
+        return run(args)
     if args.command == "discovery":
         from .discovery.cli import run
 
@@ -152,7 +175,7 @@ def main(argv=None):
                     queue, pending, cooldown = queue_jobs(payload["selection"], registry, cache, settings, now, action, config)
                     payload[action] = {"eligible": len(queue), "pending_backfills": len(pending), "cooldown": len(cooldown)}
                 payload["registry"] = {r["symbol"]: registry.get(r["symbol"], {}) for r in payload["selection"]}
-            target = save_selection(payload, PROJECT_DIR / "output/research/market_coverage")
+            target = save_selection(payload, run_root("market-coverage", PROJECT_DIR))
             print(json.dumps(payload["summary"], indent=2))
             if args.action == "audit":
                 print(json.dumps({k: payload[k] for k in ("backfill", "update")}, indent=2))
@@ -197,8 +220,8 @@ def main(argv=None):
 
             history, ranking, status = run_volume(config, args.watchlist)
             folder = (
-                config.output_dir
-                / f"volume_{__import__('pandas').Timestamp.now(tz='UTC').strftime('%Y%m%d_%H%M%S')}"
+                (run_root("volume") if config.output_dir == OUTPUT_DIR else config.output_dir)
+                / f"volume_{__import__('pandas').Timestamp.now(tz='UTC').strftime('%Y%m%dT%H%M%S%fZ')}"
             )
             folder.mkdir(parents=True, exist_ok=False)
             atomic_csv(history, folder / "historical_daily_prices.csv", index=False)
@@ -240,7 +263,7 @@ def main(argv=None):
             )
             print(summary.to_string(index=False))
             if args.preview_page is not None:
-                folder = config.output_dir / ("preview_" + report.now.strftime("%Y%m%d_%H%M%S"))
+                folder = (workflow_root("checks", "market-report") if config.output_dir == OUTPUT_DIR else config.output_dir) / ("preview_" + report.now.strftime("%Y%m%d_%H%M%S"))
                 folder.mkdir(parents=True, exist_ok=True)
                 for symbol, figure in preview_figures(
                     report,

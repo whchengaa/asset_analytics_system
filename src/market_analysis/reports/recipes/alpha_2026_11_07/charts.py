@@ -1,6 +1,5 @@
 """Render the alpha research snapshots with the shared chart engine."""
 from market_analysis.reports.charts import render_saved_frame
-from market_analysis.paths import OUTPUT_DIR
 from market_analysis import Instrument
 import pandas as pd
 
@@ -20,8 +19,12 @@ SYMBOLS = [
 ]
 
 
-def main():
-    folder = OUTPUT_DIR / "research/alpha_2026-11-07"
+from market_analysis.reports.recipe_replay import replay_job
+
+
+@replay_job('alpha-2026-11-07', 'output/runs/investment-research/alpha_2026-11-07')
+def main(work):
+    folder = work
     for symbol in SYMBOLS:
         frame = pd.read_csv(folder / f"{symbol}_fresh_adjusted.csv", index_col=0, parse_dates=True)
         currency = "KRW" if symbol.endswith(".KS") else "EUR" if symbol.endswith(".PA") else "USD"

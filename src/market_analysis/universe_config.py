@@ -227,12 +227,12 @@ def load_universe_config(path=CONFIG_DIR / "universe.toml", groups=None):
             raise ValueError(f"{name}: mode must be list or all_listed")
         if group.mode == "all_listed" and (
             group.symbols or not (
-                group.market in {"US", "HK", "TW", "KR", "JP"} and group.asset_type in {"equity", "etf"}
-                or group.market in {"SH", "SZ"} and group.asset_type == "equity"
+                group.market in {"US", "HK", "SH", "SZ", "TW", "KR", "JP"}
+                and group.asset_type in {"equity", "etf"}
             )
         ):
             raise ValueError(f"{name}: all_listed requires a supported adapter and no symbols "
-                             "(US/HK/TW/KR/JP equity or ETF, SH/SZ equity)")
+                             "(US/HK/SH/SZ/TW/KR/JP equity or ETF)")
         if group.mode == "list" and not group.symbols:
             raise ValueError(f"{name}: list mode requires symbols")
         if groups is not None:

@@ -33,6 +33,13 @@ def asset_identity(url):
     return url
 
 
+def same_asset(entry, observed):
+    """Prefer source identity. Older captures may only have a local path."""
+    if entry.get("asset_id") and observed.get("asset_id"):
+        return entry["asset_id"] == observed["asset_id"]
+    return bool(entry.get("path") and entry["path"] == observed.get("path"))
+
+
 def _post_id(row, capture):
     value = row.get("post_id") or row.get("postId") or row.get("id")
     if value:
@@ -78,6 +85,7 @@ def _entry(row, source, capture=None, index=1):
         "path": path,
         "order": int(row.get("order") or row.get("image_number") or row.get("image") or index),
         "sha256": row.get("sha256"),
+        **{k: row[k] for k in ("status", "error") if k in row},
         "alt": row.get("alt", ""),
         "legacy": row,
     }

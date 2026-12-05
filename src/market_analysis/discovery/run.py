@@ -99,7 +99,7 @@ def rule_clock(settings, cutoff):
     return MarketClock(cutoff, max(start, pd.Timestamp("1991-01-01")), settings["close_delay_minutes"])
 
 
-def freeze(settings, cutoff, *, scope="full_cache", clock=None, listings=None, progress=print):
+def freeze(settings, cutoff, *, scope="full_cache", clock=None, listings=None, progress=print, archive=None):
     pinned, members, profiles, caps, missing = {}, {}, {}, {}, {}
     cache_lock = settings.prices.cache_dir / ".update.lock"
     # All normal price writers and price consolidation share this lock. Asset
@@ -115,6 +115,7 @@ def freeze(settings, cutoff, *, scope="full_cache", clock=None, listings=None, p
             fx = {symbol: source for symbol, item, source, _ in inventory(settings, symbols=USD_FX_SYMBOLS.values()) if item}
             quotes = frozen_fx(settings, cutoff, fx, clock or rule_clock(settings, cutoff))
             symbols = pilot_symbols(settings, cutoff, PILOT_CAP_USD, quotes) | context
+        archived_caps = archive or {}
         for index, (symbol, item, price, issues) in enumerate(inventory(settings, pin=True, symbols=symbols), 1):
             listed = (listings or {}).get(symbol)
             if listed:
@@ -129,7 +130,7 @@ def freeze(settings, cutoff, *, scope="full_cache", clock=None, listings=None, p
             if item:
                 if scope == "us_large_cap" and symbol not in context and (item.market != "US" or asset_type(item) != "stock"):
                     continue
-                member, profile, cap = classifications(settings, item, cutoff)
+                member, profile, cap = classifications(settings, item, cutoff, archived_cap=archived_caps.get(symbol))
                 if listed:
                     member.update(name=listed[0]["name"], listing_records=listed,
                                   listing_kind=listed[0]["kind"], cached_asset_type=cached_kind,
@@ -361,8 +362,14 @@ def scan(settings, cutoff, *, scope="full_cache", progress=print):
         listings, listing_sources, unresolved_listings = us_listings(settings, cutoff)
         if progress:
             progress(f"Reconciled {len(listings):,} US stock, ETF or identity-pending listings from official directories")
+    from ..fundamentals.store import Store
+    from ..fundamentals.research import archived_quotes
+
+    fundamentals = Store(settings.prices.cache_dir)
+    fundamentals_pin = [path.stem for path in fundamentals.commits()]
+    archive = archived_quotes(fundamentals, cutoff, fundamentals_pin)
     pinned, members, profiles, caps, missing = freeze(settings, cutoff, scope=scope, clock=clock, listings=listings,
-                                                       progress=progress)
+                                                       progress=progress, archive=archive)
     apply_caps(settings, members, caps, frozen_fx(settings, cutoff, pinned, clock), clock, pinned, scope=scope)
     exclusions = Counter()
     if scope == "us_large_cap":
@@ -415,7 +422,7 @@ def scan(settings, cutoff, *, scope="full_cache", progress=print):
     group_rows, group_series, group_meta = compare_groups(
         settings, members, observations, groups, panels, benchmark_meta, old_groups)
     peers, definitions = peer_context(settings, members, panels, groups)
-    event_calendar = build_event_calendar(settings, cutoff, clock)
+    event_calendar = build_event_calendar(settings, cutoff, clock, fundamentals=fundamentals, pinned=fundamentals_pin)
     alerts, clusters, by_symbol = divergences(settings, panels, volumes, peers, definitions, members, observations,
                                             groups, calendar=event_calendar)
     candidates, queue = rank_candidates(settings, members, observations, benchmark_meta, by_symbol, group_rows)
@@ -442,6 +449,7 @@ def scan(settings, cutoff, *, scope="full_cache", progress=print):
             alert["available_at"] = (stamp + pd.Timedelta(minutes=settings["close_delay_minutes"])).isoformat()
 
     digest = fingerprint([settings.config_sha256, RULE_VERSION, METRIC_VERSION, cutoff.isoformat(), scope,
+                          event_calendar["fundamentals_commits"],
                           calendars, {s: (v["sha256"], v["metadata_sha256"]) for s, v in pinned.items()},
                           members, caps, missing, listing_sources, event_calendar["sources"],
                           historical["run_id"] if historical else None])
@@ -479,6 +487,7 @@ def scan(settings, cutoff, *, scope="full_cache", progress=print):
         for name, data in {
             "inputs": {"prices": pinned, "fx_inputs": fx_inputs, "profiles": profiles, "capitalization": caps, "calendars": calendars,
                        "benchmarks": benchmark_meta, "event_sources": event_calendar["sources"],
+                       "fundamentals_commits": event_calendar["fundamentals_commits"],
                        "listing_sources": listing_sources,
                        "config": settings.rules, "input_sha256": digest},
             "membership": list(members.values()), "observations": list(observations.values()), "groups": group_rows,

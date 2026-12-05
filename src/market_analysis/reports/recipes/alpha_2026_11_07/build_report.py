@@ -2,7 +2,11 @@
 from __future__ import annotations
 
 
-def main():
+from market_analysis.reports.recipe_replay import publish_recipe, replay_job
+
+
+@replay_job('alpha-2026-11-07', 'output/runs/investment-research/alpha_2026-11-07')
+def main(work):
     from market_analysis.paths import PROJECT_DIR, REPOSITORY_DIR
     from pathlib import Path
     import json, html
@@ -16,8 +20,8 @@ def main():
     from .report_content import STOCKS, PRIMARY
 
     ROOT = REPOSITORY_DIR
-    WORK = PROJECT_DIR / "output/research/alpha_2026-11-07"
-    DEST = PROJECT_DIR / "output/pdf/non_consensus_investment_hypotheses_2026-11-07.pdf"
+    WORK = work
+    DEST = work / "non_consensus_investment_hypotheses_2026-11-07.pdf"
     M = {x["symbol"]: x for x in json.loads((WORK / "fresh_technicals.json").read_text())}
     for x in M.values():
         x["trend7"] = sum(x["rules"][2:]) + int(x["rules"][0] and x["rules"][1])
@@ -709,7 +713,7 @@ def main():
             + '" color="#008b81">Open local reference</link>',
             "small",
         )
-    market = PROJECT_DIR / "output/market_report_20261106_211428/market_report.pdf"
+    market = PROJECT_DIR / "output/runs/market-report/market_report_20261106_211428/market_report.pdf"
     assert market.exists()
     add(
         "[D1] Supplied 101-page market report: 204 reported instruments; generated 6 Nov 2026, 21:14 HKT. Reviewed macro and selected stock panels, plus summary/valuation tables.",
@@ -780,6 +784,8 @@ def main():
     doc.build(story, onFirstPage=footer, onLaterPages=footer)
     print(DEST)
     print("Sections:", len(sections))
+
+    print(publish_recipe(work, DEST, family="investment-research", edition="2026-11-07", title="non-consensus-investment-hypotheses"))
 
 
 if __name__ == "__main__":

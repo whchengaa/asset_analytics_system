@@ -1,0 +1,22 @@
+schema_version = 1
+workers = 4
+batch_size = 16
+pilot_stocks_per_market = 12
+pilot_etfs_per_market = 8
+shares_history_years = 5
+shares_overlap_days = 90
+distribution_history_years = 5
+retry_hours = 24
+unsupported_recheck_days = 90
+valuation_quarters = 5
+
+[refresh_days]
+valuations = 7
+estimates = 7
+earnings = 7
+statements = 30
+funds = 30
+distributions = 7
+shares = 30
+holders = 30
+insiders = 7

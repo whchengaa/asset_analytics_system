@@ -1,0 +1,35 @@
+# US listed stocks and ETFs, including the configured bond ETFs.
+schema_version = 1
+registry_name = "us"
+
+[download]
+workers = 16
+batch_size = 10
+max_backfill_symbols_per_run = 200
+
+[rate_limit]
+min_request_interval_seconds = 0.125
+request_jitter_seconds = 0.125
+max_requests_per_run = 500
+stop_on_rate_limit = true
+cooldown_minutes = 10.0
+max_cooldown_minutes = 10.0
+
+[groups.us_equities]
+market = "US"
+asset_type = "equity"
+mode = "all_listed"
+include_adrs = true
+include_reits = true
+include_preferred = false
+
+[groups.us_etfs]
+market = "US"
+asset_type = "etf"
+mode = "all_listed"
+
+[groups.sovereign_bond_etfs]
+market = "US"
+asset_type = "etf"
+mode = "list"
+symbols = ["GOVT", "IGOV"]

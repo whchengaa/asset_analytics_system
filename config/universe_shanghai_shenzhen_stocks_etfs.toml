@@ -1,0 +1,51 @@
+# Shanghai and Shenzhen listed stocks, CDRs and ETFs.
+schema_version = 1
+registry_name = "shanghai_shenzhen_stocks_etfs"
+
+[history]
+years = 10
+interval = "1d"
+overlap_days = 14
+close_delay_minutes = 60
+
+[discovery]
+refresh_hours = 24.0
+allow_stale_sources = false
+
+[download]
+workers = 16
+batch_size = 10
+max_backfill_symbols_per_run = 200
+max_attempts = 3
+timeout_seconds = 20.0
+retry_backoff_seconds = 5.0
+failed_symbol_cooldown_hours = 24.0
+quarantine_invalid_rows = true
+
+[rate_limit]
+min_request_interval_seconds = 0.125
+request_jitter_seconds = 0.125
+max_requests_per_run = 500
+stop_on_rate_limit = true
+cooldown_minutes = 10.0
+max_cooldown_minutes = 10.0
+
+[groups.sh_equities]
+market = "SH"
+asset_type = "equity"
+mode = "all_listed"
+
+[groups.sh_etfs]
+market = "SH"
+asset_type = "etf"
+mode = "all_listed"
+
+[groups.sz_equities]
+market = "SZ"
+asset_type = "equity"
+mode = "all_listed"
+
+[groups.sz_etfs]
+market = "SZ"
+asset_type = "etf"
+mode = "all_listed"

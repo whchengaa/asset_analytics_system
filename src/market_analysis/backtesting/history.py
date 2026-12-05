@@ -10,11 +10,12 @@ from ..config import ReportConfig
 from ..constants import MARKETS, YIELD_SYMBOLS
 from ..ingestion import cached_instrument
 from ..metrics import MetricSeries
-from ..paths import PROJECT_DIR, project_output
+from ..paths import PROJECT_DIR, project_output, run_root
 from ..prices import price_frame, repair_split_prices, weekly_bars
 from ..screen_rules import evaluate_rule, screen_results
 from ..workflows import load_rows
 from .config import symbol
+from .membership import Membership, load_membership
 
 
 def evaluate(rule, frame):
@@ -76,10 +77,20 @@ class Dataset:
     def __init__(self, settings):
         raw = settings.raw
         self.now = utc_timestamp(raw.get("as_of"))
+        if raw.get("analytics_inputs"):
+            from .models import load_models
+
+            raw["analytics_evidence"] = load_models(raw, self.now)
         report = ReportConfig(data_mode="cache_only", cache_format=raw.get("cache_format", "parquet"),
                               price_basis=raw["price_basis"], close_delay_minutes=raw["close_delay_minutes"])
+        self.cache_dir = report.cache_dir
         cache = CacheStore(report)
         self.clock = MarketClock(self.now, settings.start, report.close_delay_minutes)
+        self.membership = None
+        if "universe_history" in raw:
+            rows = load_membership(project_output(PROJECT_DIR / raw["universe_history"]), self.now)
+            raw["membership_records"] = rows
+            self.membership = Membership(rows)
         self.symbols, self.categories = self.selection(raw, cache)
         self.coverage, self.frames = {}, {}
         outcome_end = pd.Timestamp(raw.get("outcome_end", settings.end))
@@ -113,6 +124,8 @@ class Dataset:
     def selection(raw, cache):
         if "symbols" in raw:
             rows = [{"symbol": name} for name in raw["symbols"]]
+        elif "membership_records" in raw:
+            rows = raw["membership_records"]
         elif "watchlist" in raw:
             rows = load_rows(project_output(PROJECT_DIR / raw["watchlist"]))
         else:
@@ -132,6 +145,11 @@ class Dataset:
             if item.symbol != ticker or item.market not in MARKETS:
                 raise ValueError("Unsupported cached identity or market calendar")
             provider, metadata = cache.load(item)
+            observed_at = metadata.get("observed_at") if metadata else None
+            availability = ("unknown" if not observed_at else
+                            "observed_by_cutoff" if utc_timestamp(observed_at) <= self.now else "observed_after_cutoff")
+            if settings.raw.get("price_revision_policy") == "verified_by_cutoff" and availability != "observed_by_cutoff":
+                raise ValueError(f"Exact price revision availability is {availability} at the run cutoff")
             if provider is None or provider.empty:
                 raise ValueError("Empty price cache")
             latest = self.clock.latest_completed(item.market)
@@ -176,6 +194,7 @@ class Dataset:
                 **asdict(item), "category": self.categories.get(ticker) or item.category,
                 "status": "usable" if len(observed) else "outside_requested_period",
                 "source_sha256": metadata["sha256"], "source_metadata": metadata,
+                "revision_availability": availability,
                 "split_repairs": repairs, "first_cached": date_text(provider.index[0]),
                 "last_cached": date_text(provider.index[-1]), "first_observation": date_text(observed.min()),
                 "last_observation": date_text(observed.max()), "observations": len(observed),
@@ -186,6 +205,8 @@ class Dataset:
                 "metric_coverage": {m.name: int(features.loc[settings.start:outcome_end, m.name].notna().sum())
                                     for m in settings.metrics},
             }
+            if self.membership:
+                coverage["historical_listing_ids"] = sorted(self.membership.ids[ticker])
             self.coverage[ticker] = coverage
         except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
             self.frames.pop(ticker, None)
@@ -204,12 +225,16 @@ def screens(dataset, settings):
     histories = {ticker: dataset.frames[ticker] for ticker in dataset.symbols if ticker in dataset.frames}
     eligible, log = {}, []
     if "screen_archive" in raw:
-        data = pd.read_csv(project_output(PROJECT_DIR / raw["screen_archive"]), dtype={"symbol": "string"})
+        archive = project_output(PROJECT_DIR / raw["screen_archive"])
+        legacy_backtests = PROJECT_DIR / "output/research/backtests"
+        if not archive.is_file() and archive.is_relative_to(legacy_backtests):
+            archive = project_output(run_root("backtests") / archive.relative_to(legacy_backtests))
+        data = pd.read_csv(archive, dtype={"symbol": "string"})
         data["available_at"] = data["available_at"].map(utc_timestamp)
         data["symbol"] = data["symbol"].map(symbol)
         if data.duplicated(["available_at", "symbol"]).any():
             raise ValueError("Duplicate ticker in an archived filter snapshot")
-        data = data.sort_values(["available_at", "symbol"])
+        data = data.loc[data.available_at.le(dataset.now)].sort_values(["available_at", "symbol"])
         raw["archived_screen_rows"] = [
             {"available_at": row.available_at.isoformat(), "symbol": row.symbol}
             for row in data.itertuples(index=False)
@@ -219,7 +244,7 @@ def screens(dataset, settings):
         times = pd.DatetimeIndex(groups)
         for ticker, h in histories.items():
             for date, stamp in h.schedule.loc[:settings.end, "available"].loc[lambda s: s <= dataset.now].items():
-                pos = times.searchsorted(stamp, side="right") - 1
+                pos = times.searchsorted(stamp, side="right") - 1 if len(times) else -1
                 rank = groups[times[pos]].get(ticker) if pos >= 0 else None
                 eligible[ticker, date] = rank
                 log.append({"symbol": ticker, "session": date, "available_at": stamp,
@@ -227,6 +252,12 @@ def screens(dataset, settings):
                             "result": "passed" if rank is not None else "not_selected"})
         return eligible, log
 
+    from ..fundamentals.research import ResearchFacts
+
+    facts = ResearchFacts(dataset.cache_dir, settings.screen.metrics, dataset.now, histories,
+                          pinned=raw.get("fundamentals_commits")) if getattr(dataset, "cache_dir", None) else None
+    if facts is not None and facts.metrics:
+        raw["fundamentals_commits"] = facts.pinned
     changed = {}
     lag = raw["screen_lag"] + raw["screen_valid_sessions"]
     for ticker, h in histories.items():
@@ -246,7 +277,15 @@ def screens(dataset, settings):
             row = h.features.loc[date].to_dict()
             rows.append({**row, "symbol": ticker, "market": h.item.market, "asset_type": h.item.asset_type,
                          "category": dataset.coverage[ticker]["category"]})
-        frame, matches, _ = screen_results(settings.screen, pd.DataFrame(rows).set_index("symbol"))
+        membership = getattr(dataset, "membership", None)
+        if membership is not None:
+            rows = [row for row in rows if membership.eligible(row["symbol"], latest[row["symbol"]], stamp)]
+            if not rows:
+                continue
+        snapshot = pd.DataFrame(rows).set_index("symbol")
+        if facts is not None and facts.metrics:
+            snapshot = facts.join(snapshot, stamp)
+        frame, matches, _ = screen_results(settings.screen, snapshot)
         priority = {ticker: i for i, ticker in enumerate(matches.index)}
         for ticker, date in active:
             eligible[ticker, date] = priority.get(ticker)
@@ -259,11 +298,19 @@ def screens(dataset, settings):
 def qualification(dataset, settings, selected, ticker):
     index = dataset.frames[ticker].schedule.index
     if not settings.screen and "screen_archive" not in settings.raw:
-        return pd.Series(0.0, index=index), pd.Series(pd.NaT, index=index, dtype="datetime64[ns]")
-    rank = pd.Series([selected.get((ticker, date)) for date in index], index=index, dtype=float)
-    date = pd.Series(index, index=index).where(rank.notna())
-    lag = settings.raw["screen_lag"]
-    limit = settings.raw["screen_valid_sessions"] - 1
-    if limit:
-        rank, date = rank.ffill(limit=limit), date.ffill(limit=limit)
-    return rank.shift(lag), date.shift(lag)
+        rank = pd.Series(0.0, index=index)
+        date = pd.Series(pd.NaT, index=index, dtype="datetime64[ns]")
+    else:
+        rank = pd.Series([selected.get((ticker, date)) for date in index], index=index, dtype=float)
+        date = pd.Series(index, index=index).where(rank.notna())
+        lag = settings.raw["screen_lag"]
+        limit = settings.raw["screen_valid_sessions"] - 1
+        if limit:
+            rank, date = rank.ffill(limit=limit), date.ffill(limit=limit)
+        rank, date = rank.shift(lag), date.shift(lag)
+    membership = getattr(dataset, "membership", None)
+    if membership is not None:
+        eligible = [membership.eligible(ticker, session, stamp) is not None
+                    for session, stamp in dataset.frames[ticker].schedule.available.items()]
+        rank = rank.where(eligible)
+    return rank, date

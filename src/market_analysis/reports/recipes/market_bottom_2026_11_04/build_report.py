@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 
-def main():
-    from market_analysis.paths import PROJECT_DIR
+from market_analysis.reports.recipe_replay import publish_recipe, replay_job
+
+
+@replay_job('market-bottom-2026-11-04', 'output/runs/investment-research/2026-11-04_market_bottom_ai_trade_plan')
+def main(work):
     import os, json, html
 
     os.environ.setdefault("MPLCONFIGDIR", "/private/tmp/market_mpl")
@@ -22,8 +25,8 @@ def main():
     from reportlab.pdfbase.ttfonts import TTFont
     from .report_content import ROOT, SOURCES, NOTES, READINGS
 
-    HERE = PROJECT_DIR / "output/research/2026-11-04_market_bottom_ai_trade_plan"
-    OUT = PROJECT_DIR / "output/pdf/2026-11-04_market_bottom_ai_trade_plan.pdf"
+    HERE = work
+    OUT = work / "2026-11-04_market_bottom_ai_trade_plan.pdf"
     OUT.parent.mkdir(parents=True, exist_ok=True)
     CHARTS = HERE / "charts"
     CHARTS.mkdir(exist_ok=True)
@@ -166,7 +169,7 @@ def main():
     }
 
     def para(t, style="body", gap=9, x=None, width=None):
-        global Y
+        nonlocal Y
         x = L if x is None else x
         width = CW if width is None else width
         p = Paragraph(clean(t), styles[style])
@@ -179,12 +182,12 @@ def main():
         return h
 
     def heading(t):
-        global Y
+        nonlocal Y
         Y -= 4
         para(f"<b>{t}</b>", "large", gap=8)
 
     def page(title, kicker="MARKET & AI RESEARCH", bookmark=None):
-        global PAGE, Y
+        nonlocal PAGE, Y
         if PAGE:
             C.showPage()
         PAGE += 1
@@ -210,7 +213,7 @@ def main():
             C.addOutlineEntry(clean(title), bookmark, 0, False)
 
     def box(t, color=PALE):
-        global Y
+        nonlocal Y
         p = Paragraph(clean(t), styles["body"])
         w, h = p.wrap(CW - 22, 1000)
         if Y - h - 22 < 50:
@@ -221,12 +224,12 @@ def main():
         Y -= h + 32
 
     def img(path, height):
-        global Y
+        nonlocal Y
         C.drawImage(str(path), L, Y - height, width=CW, height=height, mask="auto")
         Y -= height + 10
 
     def table(rows, widths, fs="table", rowheights=None):
-        global Y
+        nonlocal Y
         rr = [[Paragraph(clean(str(v)), styles[fs]) for v in r] for r in rows]
         t = Table(rr, colWidths=widths, rowHeights=rowheights, hAlign="LEFT", repeatRows=1)
         t.setStyle(
@@ -727,6 +730,8 @@ def main():
     C.save()
     (HERE / "layout_log.json").write_text(json.dumps(LOG))
     print(f"Wrote {OUT} with {PAGE} pages; {OUT.stat().st_size/1e6:.1f} MB")
+
+    print(publish_recipe(work, OUT, family="portfolio", edition="2026-11-04", title="market-bottom-ai-trade-plan"))
 
 
 if __name__ == "__main__":

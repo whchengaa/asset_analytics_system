@@ -1,0 +1,17 @@
+name = "us_raschke_daily_pullback"
+markets = ["US"]
+asset_types = ["stock"]
+
+# Long-only. Decisions use completed daily candles. The reference entry is
+# the maximum auction bid next session. Stop and target are frozen at signal.
+[filter]
+all = [
+  { metric = "daily.raschke_confirmed", op = "==", value = 1 },
+  { metric = "daily.median_traded_value_20", op = ">=", value = 10_000_000 },
+  { metric = { divide = ["daily.raschke_stop", "daily.close"] }, between = [0.97, 1.0] },
+  { metric = { divide = [{ subtract = ["daily.raschke_target", "daily.close"] }, { subtract = ["daily.close", "daily.raschke_stop"] }] }, op = ">=", value = 2.5 },
+]
+
+[rank]
+metric = "daily.raschke_reward_risk"
+descending = true

@@ -1,6 +1,6 @@
 # Market analysis
 
-Source-collection and export utilities also live here, in the independent `source_ingestion` package. Run `uv run --extra sources source-ingestion sources list`; edit `config/sources.toml` for source settings. See [source ingestion commands, browser workflow and migration](docs/source_ingestion.md). Captured articles, posts, images and PDFs remain in their original source archives. Market commands and storage below are unchanged.
+Source-collection and export utilities also live here, in the independent `source_ingestion` package. Run `uv run --extra sources source-ingestion sources list`; edit `config/sources.toml` for source settings. See [source ingestion commands, browser workflow and migration](docs/source_ingestion.md). Captured articles, posts, images and PDFs remain in their original source archives. The two packages use separate archives.
 
 The market-price project now lives entirely in this directory. The two notebooks were replaced by regular Python entry points, and reusable code is an installable `market_analysis` package. Daily/weekly datasets, research artifacts, generated charts and published reports have been relocated here.
 
@@ -38,15 +38,25 @@ asset_analytics_system/
 │   └── objects/                   # unique captured CSV/Parquet/cache-JSON objects
 ├── charts/objects/                # unique captured chart/image objects
 ├── output/
-│   ├── daily/, weekly/            # historical report inputs and artifact aliases
-│   ├── research/                  # research snapshots and derived metrics
-│   ├── reports/                   # published reports and Markdown source
-│   ├── pdf/, qa/, work/           # research PDFs, visual QA, build work
-│   ├── market_report_*/           # retained standard report runs
-│   └── validation/                # refactor smoke-test exports and logs
+│   ├── reports/<family>/<year>/    # reader-facing editions, with reports/index.csv
+│   ├── runs/<workflow>/<run-id>/   # frozen inputs, results and run manifests
+│   ├── checks/<workflow>/          # audit results and visual QA
+│   └── work/<workflow>/            # temporary builds and resumable jobs
 ├── migration/                     # relocations, asset hashes and preservation audits
 └── tests/
 ```
+
+Start with the [publication index](output/reports/index.csv). The [December 3 implementation report](docs/implementation_release_2026-12-03.md) records the migration, corrected results and verification. Reports are grouped into `daily`, `weekly`, `screens`, `investment-research`, `backtests` and `portfolio`. Dates lead every issued filename. Related formats share an edition and stem. Views use suffixes such as `_by-sector`. A correction advances the edition to `_r02` and marks earlier versions superseded. Historical inputs and original report files are kept under `output/runs/`.
+
+```sh
+market-analysis outputs publish output/work/brief.md --family investment-research --edition 2026-12-03 --title investment-brief --run-id example-run
+market-analysis outputs verify
+market-analysis outputs reindex
+```
+
+The qualitative database lives in `data/qualitative/research.sqlite3`. Migration receipts and rollback tools are under `migration/system_upgrade_20261203/`.
+
+Use the indexed publication paths and the run directories in new references. The remaining legacy paths serve links embedded in archived editions. [December 5 output cleanup verification](output/checks/output-path-retirement/2026-12-05/verification.json)
 
 Actual captured price data and images are stored once in the object directories. Relative symlinks preserve historical filenames and Markdown image references. These are aliases to local files inside this directory, not duplicate copies or network links. Keep symlinks when copying this project.
 
@@ -112,13 +122,13 @@ The volume checker retains tidy historical prices, per-symbol latest-session sel
 All examples below run from `asset_analytics_system/` with the local environment activated (or prefix each command with `uv run --extra reports`):
 
 ```bash
-market-analysis context --folder output/daily/2026-11-04 --session 2026-11-03 --cache-only
-market-analysis charts --folder output/daily/2026-11-04 --csv output/daily/2026-11-04/daily_watchlist.csv --as-of 2026-11-04T06:00:00Z --expected-date 2026-11-03 --cache-only
-market-analysis charts --folder output/weekly/2026-10-26 --csv output/weekly/2026-10-26/weekly_trade_plan.csv --chart-mode entry_plan --cache-only
+market-analysis context --folder output/runs/daily/2026-11-04 --session 2026-11-03 --cache-only
+market-analysis charts --folder output/runs/daily/2026-11-04 --csv output/runs/daily/2026-11-04/daily_watchlist.csv --as-of 2026-11-04T06:00:00Z --expected-date 2026-11-03 --cache-only
+market-analysis charts --folder output/runs/weekly/2026-10-26 --csv output/runs/weekly/2026-10-26/weekly_trade_plan.csv --chart-mode entry_plan --cache-only
 market-analysis recipe --list
 market-analysis recipe assemble_daily_summary_20261104
 market-analysis recipe alpha_2026_11_07.fresh_technicals
-market-analysis render --source output/reports/markdown/daily_market_report_2026-11-04.md --output output/pdf/daily_market_report_2026-11-04.pdf
+market-analysis render --source output/reports/daily/2026/2026-11-04_daily-market-report.md --output output/work/daily-market-report-preview.pdf
 ```
 
 The dated recipes retain their research-specific formulas, rankings, source citations and prose. Shared fetch, adjustment, screening, chart and CSV-formatting logic lives in reusable modules; importing a recipe performs no report I/O or network requests. Research candlestick renderers now call the same chart engine. Existing published historical PDFs retain their original bytes/layout; rebuilding a report uses the unified renderer.
@@ -159,7 +169,7 @@ uv run market-analysis prices update
 
 Plain `universe preview` reads saved listing snapshots and makes no Yahoo requests. `--refresh` downloads only the exchange listing directories. An absent/expired directory requires refresh unless `discovery.allow_stale_sources=true`; stale age and refresh failures remain in exported provenance. Price commands refresh required expired directories before freezing their selection. Explicit-list-only groups require no directory download.
 
-The preview prints counts and saves the complete symbol list, configuration, unresolved classifications and source provenance under `output/research/market_coverage/`. Its cached count means data/metadata files exist, not that Yahoo identity, freshness or full coverage have been verified. `universe audit` reads cache checksums and the ingestion registry to report eligible backfills, pending uncached symbols, update work and retry cooldowns.
+The preview prints counts and saves the complete symbol list, configuration, unresolved classifications and source provenance under `output/runs/market-coverage/`. Its cached count means data/metadata files exist, not that Yahoo identity, freshness or full coverage have been verified. `universe audit` reads cache checksums and the ingestion registry to report eligible backfills, pending uncached symbols, update work and retry cooldowns.
 
 ### Change groups or add a market
 
@@ -194,6 +204,14 @@ uv run market-analysis metrics build --profile shanghai_shenzhen
 
 The last command caches the base daily and weekly indicators, volume metrics and the technical inputs used by the two saved screens for this profile. Check the price and valuation coverage reports for provider gaps before interpreting the results.
 
+The `shanghai_shenzhen_stocks_etfs` research profile has its own registry and uses the same stock directories and shared price cache. It selects A shares, B shares and listed CDRs from both exchanges, along with active, passive and money-market ETFs from the official fund directories. The exchange selections cover the full directories beyond Stock Connect eligibility. Each listing is a candidate for Yahoo price validation.
+
+```bash
+uv run market-analysis universe preview --config config/universe_shanghai_shenzhen_stocks_etfs.toml --refresh
+uv run market-analysis prices backfill --config config/universe_shanghai_shenzhen_stocks_etfs.toml --until-done
+uv run market-analysis metrics build --profile shanghai_shenzhen_stocks_etfs
+```
+
 The `taiwan_korea_japan` research profile points to one universe config and one registry. It groups stocks and ETFs from TWSE and TPEx, KOSPI and KOSDAQ, and the Tokyo Stock Exchange. Stock discovery uses the Taiwan ISIN directories, KRX KIND and the JPX month-end workbook. ETF discovery uses the Taiwan and JPX directories and Naver Finance's Korean ETF directory. The KRX company list omits separate preferred counters. KONEX, Tokyo PRO Market and Japanese five-character share classes appear in the unresolved list pending a verified Yahoo symbol mapping. JPX's combined ETF/ETN category is filtered by the published ETN product names in the workbook. Every selected listing remains a Yahoo validation candidate.
 
 ```bash
@@ -210,7 +228,7 @@ Selection is the union of enabled groups plus `selection.include_symbols`, minus
 
 Library defaults are one worker, ten symbols per batch, fifty backfill attempts and five hundred actual Yahoo HTTP sends per invocation. The checked-in `universe.toml` uses sixteen workers and 200 backfill attempts, with configured HTTP spacing of 0.125 seconds plus up to 0.125 seconds of jitter and the same 500-send ceiling. These policies are not guaranteed Yahoo quotas. A price batch is not a single HTTP request. `--limit` can reduce the symbol cap. Updates have the HTTP cap and optional `--limit`; they never silently initialize uncached symbols.
 
-For the entire configured selection, use `uv run market-analysis prices backfill --until-done`. This advances automatically through bounded runs controlled by `download.max_backfill_symbols_per_run` (currently 200), each with its own HTTP budget and full asset checks. Per-symbol progress is persisted throughout each run. Increasing this cap reduces repeated local audit work without changing workers, HTTP pacing or the request ceiling. It freezes the listing snapshot and history cutoff for the pass, skips already checked histories, and attempts each remaining symbol once. An exhausted HTTP budget, Yahoo block, repeated failures or failed asset audit stops the entire pass; it does not automatically restart after those pauses. Rerun the same command to resume from the shared cache, respecting symbol and server cooldowns. `--limit` sets a total attempt limit for this pass when supplied. Progress and the process ID are saved atomically to `data/ingestion/full_backfill.json`; individual checkpoints remain under `output/research/market_coverage/`. A second full-universe runner is refused. Listing candidates still require Yahoo validation; unresolved classifications and excluded mappings remain reported.
+For the entire configured selection, use `uv run market-analysis prices backfill --until-done`. This advances automatically through bounded runs controlled by `download.max_backfill_symbols_per_run` (currently 200), each with its own HTTP budget and full asset checks. Per-symbol progress is persisted throughout each run. Increasing this cap reduces repeated local audit work without changing workers, HTTP pacing or the request ceiling. It freezes the listing snapshot and history cutoff for the pass, skips already checked histories, and attempts each remaining symbol once. An exhausted HTTP budget, Yahoo block, repeated failures or failed asset audit stops the entire pass; it does not automatically restart after those pauses. Rerun the same command to resume from the shared cache, respecting symbol and server cooldowns. `--limit` sets a total attempt limit for this pass when supplied. Progress and the process ID are saved atomically to `data/ingestion/full_backfill.json`; individual checkpoints remain under `output/runs/market-coverage/`. A second full-universe runner is refused. Listing candidates still require Yahoo validation; unresolved classifications and excluded mappings remain reported.
 
 Backfill requests ten calendar years independently of chart-display/indicator warm-up settings. Histories that have already checked that range are skipped even if Yahoo supplied fewer years. Explicit-list groups have initial priority; other work rotates across markets, with older attempts first. Failed symbols receive a 24-hour retry cooldown. Repeated invocations reconcile the persistent registry and checksummed cache, then advance through remaining jobs. Disabled symbols retain their history.
 
@@ -222,7 +240,7 @@ Updates use completed sessions, the fourteen-day overlap and the existing adjust
 
 The guard saves progress and stops new sends during a cooldown. All profiles read the persisted deadline across restarts. Timeouts use bounded backoff. Three consecutive missing or invalid instruments stop the job. Identifiable pauses propagate even when yfinance internally catches an exception.
 
-Each run saves selection/configuration, package versions, symbol outcomes, remaining jobs, request events and elapsed time in `output/research/market_coverage/`; checkpoints and the registry live under `data/ingestion/` and `data/universe/registry/`. Request events omit URLs, cookies and authentication values. A deliberate symbol cap is a successful partial run. Failed/stale data, active cooldown or exhausted HTTP budget return nonzero with resumable progress. Cache writes have a write-ahead metadata record to recover interruption between data and metadata replacement. Existing object aliases and older captures are preserved; completed jobs run asset consolidation/auditing.
+Each run saves selection/configuration, package versions, symbol outcomes, remaining jobs, request events and elapsed time in `output/runs/market-coverage/`; checkpoints and the registry live under `data/ingestion/` and `data/universe/registry/`. Request events omit URLs, cookies and authentication values. A deliberate symbol cap is a successful partial run. Failed/stale data, active cooldown or exhausted HTTP budget return nonzero with resumable progress. Cache writes have a write-ahead metadata record to recover interruption between data and metadata replacement. Existing object aliases and older captures are preserved; completed jobs run asset consolidation/auditing.
 
 Price ingestion uses lightweight chart identity metadata. `download.quarantine_invalid_rows=true` keeps strict price checks while isolating bad historical observations: the entire original provider response and rejected rows/reasons are retained under `data/market_cache/yahoo/quarantine/`, and only valid rows enter the active cache. No OHLC value is corrected, widened, interpolated or filled. Run status and cache metadata identify quarantined dates and historical gaps; a current latest bar does not imply complete historical coverage. Set this option false to reject the entire affected history instead. Ordinary report configs remain strict by default. For a Yahoo `EQUITY`/official ETF classification conflict, ingestion accepts ETF classification only when the official HKEX or Nasdaq Trader symbol/classification and Yahoo's explicit ETF fund name corroborate it, retaining the conflicting Yahoo source label and a visible note. HK listings must match official currency; US funds must quote in USD.
 
@@ -258,16 +276,25 @@ market-analysis assets audit
 
 The original 62 tests are retained with package imports and regular-Python input checks. Additional integration checks cover deduplication without snapshot loss, atomic cache writes, volume rankings, shared-cache entry plans, numeric screening, chart/benchmark workflows, portable paths and recipe imports. The refactor was also checked with real cached daily/weekly exports, an 11-symbol volume run, a 10-symbol report-chart run, a dated daily-report assembly, all active cache checksums and numeric parity against saved screening results. These checks use captured data; they do not refresh live market prices.
 
-## Weekday reports and weekend screens
+## Futu AI watchlist reports and US/HK screens
 
 `config/research_profiles.toml` defines the watchlist, full-universe registry and worker counts.
-The weekday profile uses the enabled report watchlist and creates daily and weekly charts with
+The `futu_ai_watchlist` profile uses the enabled report watchlist and creates daily and weekly charts with
 Bollinger Bands. Its default is to read the existing price cache. Add `--download` for a targeted
-price update. Weekday reports read existing valuation snapshots. The weekend profile uses
-the selected entries in the saved universe registry.
+price update. Watchlist reports read existing valuation snapshots. Use the `hk` and `us`
+profiles for each market's listed stocks and ETFs. Each uses its own listing registry and
+daily and weekly metrics cache. Both use the shared raw price cache and Yahoo request pacing.
+The `us_hk` profile remains available for existing cross-market workflows.
+
+```bash
+uv run market-analysis metrics build --profile hk
+uv run market-analysis metrics build --profile us
+uv run market-analysis research hk --download
+uv run market-analysis research us --download
+```
 
 To refresh completed daily prices, market caps and valuation ratios together for all stocks
-in that registry, run:
+in the combined registry, run:
 
 ```bash
 uv run market-analysis stocks update
@@ -277,7 +304,7 @@ uv run market-analysis screen run --name rising_sma_green_candles
 `stocks update` reuses current prices and valuation snapshots, refreshes older valuation
 snapshots that lack market-cap fields, and saves market cap even when forward P/S is unavailable.
 It refreshes the USD conversion pairs for HKD and CNY, writes `coverage.csv` and `run.json`
-under `output/research/market_coverage`, and stops on the shared Yahoo cooldown. Rerun the
+under `output/runs/market-coverage`, and stops on the shared Yahoo cooldown. Rerun the
 same command after cooldown to reuse completed writes. The saved selection determines which
 stocks are covered. Update the listing selection through the usual universe workflow.
 
@@ -288,22 +315,22 @@ and FX data to the price metrics. Missing or stale market caps are unknown by de
 Current market caps are unavailable for historical screens and backtests.
 
 ```bash
-uv run market-analysis research weekday
-uv run market-analysis research weekend --screen early_uptrend
-uv run market-analysis research weekend --download --screen early_uptrend
+uv run market-analysis research futu_ai_watchlist
+uv run market-analysis research us_hk --screen early_uptrend
+uv run market-analysis research us_hk --download --screen early_uptrend
 ```
 
-Weekend downloads use the existing rate limiter, incremental updates and company classifications.
+Universe downloads use the existing rate limiter, incremental updates and company classifications.
 The request allowance renews at each configured download batch, while Yahoo pacing and the
 cooldown remain shared. A pause ends the download pass. Restarting the workflow reuses committed
 prices and reports instruments still waiting for cooldown. Newly selected instruments or
 those with insufficient cached history are routed through the existing price backfill logic
-during a weekend download. A weekend run without `--download` prepares metrics from cached
+during a universe download. A `research us_hk` run without `--download` prepares metrics from cached
 data only.
 
 ```bash
 uv run market-analysis metrics list
-uv run market-analysis metrics build --profile weekend
+uv run market-analysis metrics build --profile us_hk
 uv run market-analysis metrics refresh --metric daily.sma_30
 uv run market-analysis metrics status
 uv run market-analysis metrics audit
@@ -311,6 +338,40 @@ uv run market-analysis screen validate --name early_uptrend
 uv run market-analysis screen run --name early_uptrend
 uv run market-analysis screen explain --name early_uptrend --symbol AAPL
 ```
+
+### Raschke daily pullback
+
+`us_raschke_daily_pullback` is a long-only US stock screen adapted from Linda Raschke's
+Holy Grail. A daily Wilder ADX(14) cross above 30 arms the screen when positive directional
+movement dominates, EMA(20) rises and the entire bar is above the EMA. The first pullback
+must touch the EMA within 20 sessions. In the following three sessions a close above the
+previous high and the EMA confirms the setup. A gap entirely below the EMA on first contact
+or a retest of the old peak before confirmation cancels it. ADX may fall during the pullback.
+[Raschke's published rules](https://lindaraschke.net/wp-content/uploads/2026/01/august1997.pdf#page=2)
+
+The screen freezes the lowest low from touch through confirmation and the highest high from
+the impulse through the day before the touch. It requires a positive stop distance of at
+most 3% of the confirmation close, at least 2.5 times that distance to the old peak, and
+20-session median traded value of at least $10 million (adjusted close times volume on
+the default price basis). Matches are ranked by planned reward/risk, highest first.
+The stop, target, close and planned ratio appear in `matches.csv`.
+
+```sh
+uv run market-analysis screen run --name us_raschke_daily_pullback --profile futu_ai_watchlist
+uv run market-analysis screen run --name us_raschke_daily_pullback --profile us_hk
+uv run python -m market_analysis.backtesting.raschke_pullback
+uv run python -m market_analysis.backtesting.raschke_pullback --comparison
+```
+
+The replay models a buy limit in the next opening auction at the confirmation close. An
+open above the limit leaves the order unfilled. A closing breach of the stop or target,
+or the tenth held close, triggers an exit at the following open. An opening fill at or
+below the stop exits at the subsequent open. There are no same-session round trips.
+Execution uses adjusted prices and charges 10 basis points per side. Overnight gaps and
+close-based exits can take losses beyond the planned stop. Each replay freezes its rules,
+per-symbol inputs and signal ledger under `output/runs/backtests/`. The default sample is
+the current watchlist. The comparison uses a deterministic sample of 1,000 other current
+US listings. Both are retrospective and can omit delistings.
 
 Build and refresh both reuse valid data. Every profile maintains adjusted SMA 10, 20, 50, 150
 and 200, Wilder RSI 14 and Bollinger Bands with a 20-bar population standard deviation and a
@@ -322,7 +383,7 @@ revision recorded in the snapshot.
 Daily indicators use exchange sessions. Weekly indicators use complete weeks with every
 scheduled session present. A gap restarts the indicator history after that gap, so a
 moving average with an incomplete window remains unavailable. Weekly values carry the
-week label and the actual final session date. The weekday chart cache uses the same rules.
+week label and the actual final session date. The watchlist chart cache uses the same rules.
 
 Use `config/screens/early_uptrend.toml` as a template. A comparison uses `metric`, `op` and
 either `value` or `other_metric`. Inclusive ranges use `metric` and `between = [low, high]`.
@@ -340,7 +401,7 @@ Specify persistent screens in the profile's `active_screens` list. Other experim
 metrics are reused for unchanged price sources and refreshed on request.
 
 Screen exports include all decisions, matches, explanations, the metric snapshot manifest
-and a compatible chart watchlist under `output/research/screens`. To chart shortlisted
+and a compatible chart watchlist under `output/runs/screens`. To chart shortlisted
 results, pass that run's `watchlist.json` to `market-analysis report --config
 config/weekday_report.toml --watchlist PATH`. For combined PDF and PNG output, set
 `--output-mode report --png`. Chart workers keep output order stable and share a figure
@@ -354,13 +415,13 @@ Run the saved screen from the project directory with any ticker list:
 ```bash
 uv run market-analysis screen run --name near_support_resistance --symbols NVDA AAPL 0700.HK
 uv run market-analysis screen run --name near_support_resistance --watchlist /path/to/tickers.csv --charts 3
-uv run market-analysis screen run --name near_support_resistance --profile weekday
+uv run market-analysis screen run --name near_support_resistance --profile futu_ai_watchlist
 uv run market-analysis screen explain --name near_support_resistance --symbol NVDA --as-of 2026-11-06T23:00:00Z
 ```
 
 JSON accepts an array of ticker strings or watchlist records with `symbol` and optional `category`
 and `enabled`. CSV requires a `symbol` header and accepts those same optional fields. Inline and file
-inputs override the profile selection. The default levels profile is `weekday`; pass a different
+inputs override the profile selection. Levels screens default to `futu_ai_watchlist`. Pass a different
 profile to use its saved selection and price settings. Symbols are case normalized and deduplicated.
 The screen uses cached prices. Missing or unsupported inputs are reported per ticker. Stale prices
 are unresolved unless you pass `--allow-stale`, and every result includes its actual close date.
@@ -388,8 +449,8 @@ to inspect the effective settings.
 Reproduce charts for every ticker in a saved shortlist and assemble a landscape PDF:
 
 ```bash
-uv run market-analysis screen chart --run-dir output/research/screens/PATH_TO_RUN \
-  --output output/pdf/watchlist_support_resistance.pdf
+uv run market-analysis screen chart --run-dir output/runs/screens/PATH_TO_RUN \
+  --output output/work/watchlist_support_resistance.pdf
 ```
 
 The command reads the saved `matches.csv` and `levels.csv`, verifies their checksums and the original
@@ -407,6 +468,100 @@ latest visit, then a narrower band. Two consecutive closes beyond the far edge b
 their own ATR break a band. The wider bounds of an updated zone apply once the additional visit is
 confirmed. The output records width, dates, break status, and the individual visits in `zones.csv`.
 `screen chart` accepts these runs and draws the matched bands and their visits with the same PDF layout.
+
+## VCP and cup-with-handle screen
+
+Run the US stock and ETF preset and chart its matches:
+
+```bash
+uv run market-analysis screen run --name us_base_patterns --profile us_hk
+uv run --extra reports market-analysis screen chart --run-dir output/runs/screens/PATH_TO_RUN \
+  --output output/work/us_base_patterns.pdf
+```
+
+The [US preset](config/screens/us_base_patterns.toml) and
+[Hong Kong stock preset](config/screens/hk_base_patterns.toml) implement the daily
+[pattern specification](output/runs/investment-research/programmatic_vcp_and_cup_with_handle.md).
+Both use consecutive, completed split-adjusted bars from the cache and allow one session
+of lag. The two detectors have separate labels and pivots, and a ticker can match both.
+
+VCP tests adjacent pullbacks against the uptrend at the first peak, rising lows, and
+final-contraction volume dry-up. Cup with handle tests a rounded cup, a prior advance,
+and an upper-half handle with quieter volume. A setup freezes its pivot. A price breakout
+occurs when the next close exceeds that pivot, and its separate volume flag requires
+1.40 times the mean of the prior 50 sessions. The output preserves all qualifying
+rim pairs, their anchors, each pivot, and the price and setup dates. The PDF
+replays the matches against the saved cache revisions.
+
+The match CSV and charts include the VCP five-session closing range, plus cup handle
+retracement and sessions since the handle low. The CSV flags VCP ranges below 2.5%
+and handle lows confirmed by the detector's two-sided swing rule. Breakout rows carry
+the measurements from the prior setup close. These fields are informational.
+
+Replay breakout outcomes from saved US and HK price-screen snapshots:
+
+```bash
+uv run python -m market_analysis.backtesting.pattern_breakouts US_RUN_DIR HK_RUN_DIR \
+  --output output/runs/backtests/pattern_breakouts
+```
+
+The study uses each base's first qualifying close and freezes the pivot and support
+for ten exchange sessions. It counts the first close above pivot if it has at least
+1.40 times the prior 50-session mean volume and support held through that close. The
+setup ledger distinguishes price-only breaks, support breaches and expiry. Each
+observation needs ten usable follow-up bars. The input universe represents the saved
+listings and has survivorship and cached-price coverage limitations.
+
+## U.S. Stage 1-to-Stage 2 screen
+
+The three cache-only US breakout profiles share the listing universe and a completed
+US session. Run them together to read the price cache once.
+
+```sh
+market-analysis research us_hk --screen us_peter_brandt --screen us_william_oneil --screen us_david_ryan --as-of 2026-11-30T22:00:00Z
+```
+
+Use `market-analysis screen validate --name us_william_oneil` or `screen explain`
+with the same cutoff and a symbol. The run folders contain the saved selection,
+all listing outcomes, and separate formation rows with their proposed levels.
+The growth-stock profiles use local ranking proxies. `review` means a required
+input was unavailable for a formation that cleared its known gates. An armed
+setup still needs its price and volume trigger. The levels are conditional
+research outputs and the screen does not simulate order fills.
+
+The [Minervini profile](config/screens/us_stage1_to_stage2.toml) defines the Trend
+Template, the Stage 1 base, and the price and volume checks for a supported advance.
+Run it against the maintained U.S. listings or pass the selection JSON from a fresh
+`market-analysis universe preview --groups us_equities --refresh`.
+
+```bash
+uv run market-analysis screen run --name us_stage1_to_stage2 --universe-snapshot SELECTION_JSON
+uv run --extra reports market-analysis screen chart --run-dir RUN_DIRECTORY
+```
+
+The screen records missing or insufficient price data as unresolved. A dated
+TradingView capture can fill verified gaps via `--supplemental-quotes`. Supply `--rs-ratings` with a
+CSV of `symbol`, `session` and `rs_rating` to use official IBD ratings for the
+screen date. Otherwise it uses a price-return percentile. `results.csv` gives
+the disposition for every listing, and `matches.csv` contains the qualifying
+evidence. The report ranks sectors by match count.
+
+## Flat or down, then rising
+
+Run the saved US and Hong Kong stock screen with a configurable base window:
+
+```bash
+uv run market-analysis screen run --name flat_or_down_then_rising --setup-sessions 10
+uv run --extra reports market-analysis screen chart --run-dir output/runs/screens/PATH_TO_RUN \
+  --output output/work/flat_or_down_then_rising.pdf
+```
+
+Groups A, B, and C require at least 7 of 10, 13 of 20, or 20 of 30 candles
+that close above their open, respectively. The base uses the immediately
+preceding sessions. The screen tests each group against consecutive cached
+exchange sessions, saves full measurements and sector sources, and lets a
+ticker qualify independently for each group. The report groups rows by
+market, rising window, and sector.
 
 ## Event studies and portfolio backtests
 
@@ -428,3 +583,11 @@ market-analysis discovery scan --scope us_large_cap --as-of "$(date -u +%FT%TZ)"
 ```
 
 See [price-led discovery](docs/discovery.md) for the full-cache workflow, studies, and reviewed plan publication.
+
+## Fundamentals and ETF research data
+
+Run `market-analysis fundamentals plan --pilot` to preview the five-market collection. The [fundamentals guide](docs/fundamentals.md) covers refresh, recovery, coverage and point-in-time screens.
+
+## Fund activity
+
+Compare reported share positions by stock, institutional manager or fund series. Run `uv run market-analysis fund-activity show --symbol NVDA --quarter 2026Q3` to query the local pilot. The [fund activity guide](docs/fund_activity.md) covers SEC backfills, ARK trades, iShares holdings and watchlist PDF reports.

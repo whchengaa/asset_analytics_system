@@ -18,6 +18,7 @@
 !/tests/**/*.py
 !/tests/**/*.mjs
 !/migration/source_ingestion/*.py
+!/migration/system_upgrade_20261203/*.py
 
 # Local data, charts, generated reports, and PDFs
 /data/

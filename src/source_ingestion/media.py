@@ -34,6 +34,10 @@ def media_type(header):
     raise ValueError("Downloaded file is empty, an error page, or unsupported media")
 
 
+def transfer_failed(entry):
+    return entry.get("status") in {"failed", "conflict"}
+
+
 def inspect_file(path):
     path = Path(path)
     with path.open("rb") as stream:

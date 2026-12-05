@@ -1,0 +1,10 @@
+name = "us_peter_brandt"
+markets = ["US"]
+asset_types = ["stock"]
+
+[trader]
+method = "brandt"
+max_base_depth = 0.15
+near_entry = 0.03
+min_reward_risk = 2.0
+risk_fraction = 0.007

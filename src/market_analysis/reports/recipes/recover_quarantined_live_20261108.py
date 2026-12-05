@@ -37,7 +37,7 @@ def main(argv=None):
                 groups[group].append(symbol)
     output = (
         PROJECT_DIR
-        / "output/research/market_coverage"
+        / "output/runs/market-coverage"
         / ("quality_recovery_" + utc_timestamp().strftime("%Y%m%dT%H%M%S%fZ"))
     )
     output.mkdir(parents=True)

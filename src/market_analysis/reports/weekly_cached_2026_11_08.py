@@ -8,7 +8,6 @@ import hashlib
 import io
 import json
 import re
-from pathlib import Path
 
 import pandas as pd
 
@@ -16,7 +15,6 @@ from market_analysis.paths import PROJECT_DIR, REPOSITORY_DIR
 from market_analysis.prices import price_frame
 from market_analysis.utils import atomic_json
 
-WORK = PROJECT_DIR / "output/weekly/2026-11-08"
 ORDER = ["Macro", "Commodity", "Crypto", "BigTech", "Memory", "Optic", "CPU/GPU", "AI Server", "NeoCloud", "Packaging", "Power Semi", "Semi Equipment", "Semi Material", "SaaS", "Power Equipment", "Cell", "Power Plant", "RoboticC", "Robotic Data", "Robotic", "Space", "Other AI", "Other"]
 ROOTS = ["tech_investment_tweets", "tech_investment_2_tweets", "macro_investment_tweets", "general_substack", "Citrini_substack", "Gaetano_substack", "feedly", "lok_patreon", "SemiAnalysis_substack", "reddit"]
 
@@ -29,7 +27,11 @@ def frame_from_bytes(path):
     return frame.sort_index(), sha
 
 
-def snapshot():
+from market_analysis.reports.recipe_replay import replay_job
+
+
+@replay_job('weekly-cached-2026-11-08', 'output/runs/weekly/2026-11-08')
+def snapshot(WORK):
     WORK.mkdir(parents=True, exist_ok=True)
     watch = [x for x in json.loads((PROJECT_DIR / "config/watchlist.json").read_text()) if x["enabled"]]
     records = []
@@ -46,11 +48,11 @@ def snapshot():
             else:
                 raise RuntimeError(f"Concurrent cache change: retry snapshot for {symbol}")
         candidates = [(raw, path, sha, False)]
-        fresh = PROJECT_DIR / "output/research/alpha_2026-11-07/fresh" / f"{symbol}.csv"
+        fresh = PROJECT_DIR / "output/runs/investment-research/alpha_2026-11-07/fresh" / f"{symbol}.csv"
         if fresh.exists():
             f, digest = frame_from_bytes(fresh)
             candidates.append((f, fresh, digest, False))
-        chart_csv = PROJECT_DIR / "output/market_report_20261108_115135/chart_data" / f"{symbol}_daily.csv"
+        chart_csv = PROJECT_DIR / "output/runs/market-report/market_report_20261108_115135/chart_data" / f"{symbol}_daily.csv"
         if chart_csv.exists():
             f, digest = frame_from_bytes(chart_csv)
             candidates.append((f, chart_csv, digest, True))
@@ -72,7 +74,8 @@ def snapshot():
     print("Dates",pd.Series([r["date"] for r in records]).value_counts().to_dict())
 
 
-def index_sources():
+@replay_job("weekly-cached-2026-11-08", "output/runs/weekly/2026-11-08")
+def index_sources(WORK):
     files = []
     chunks = []
     for root in ROOTS:

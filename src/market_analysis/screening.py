@@ -6,6 +6,8 @@ volume checker deliberately retains its original average including today's bar.
 import numpy as np
 import pandas as pd
 
+from .prices import average_volume, true_range
+
 from .config import ReportConfig
 from .prices import add_indicators, price_frame
 
@@ -32,13 +34,11 @@ def technical_metrics(symbol, raw, benchmark_close):
         price >= 0.75 * high52,
     ]
     relative = close / benchmark_close.reindex(close.index).ffill()
-    tr = pd.concat([high - low, (high - close.shift()).abs(), (low - close.shift()).abs()], axis=1).max(
-        axis=1
-    )
+    tr = true_range(frame, require_previous=False)
     drawdown = low / high.cummax() - 1
     trough = drawdown.idxmin()
     peak = high.loc[:trough].idxmax()
-    previous_volume = volume.iloc[-51:-1].mean()
+    previous_volume = average_volume(volume, 50, include_current=False, min_periods=1).iloc[-1]
 
     def change(period):
         return float((price / close.iloc[-period - 1] - 1) * 100) if count > period else np.nan

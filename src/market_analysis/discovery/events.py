@@ -50,14 +50,27 @@ def earnings_calendar(settings, cutoff, clock):
     return documents, daily
 
 
-def build_event_calendar(settings, cutoff, clock):
+def build_event_calendar(settings, cutoff, clock, *, fundamentals=None, pinned=None):
     documents, earnings = earnings_calendar(settings, cutoff, clock)
     schedules = [record for record in settings.rules.get("market_event_coverage", [])
                  if available(record["available_at"], cutoff)]
     events = [{**record, "date": day} for record in settings.rules.get("market_events", [])
               if available(record["available_at"], cutoff)
               for day in (record.get("dates") or [record["date"]])]
-    return {"sources": documents, "earnings": earnings, "schedules": schedules, "events": events}
+    regional = defaultdict(list)
+    pinned = pinned or []
+    if fundamentals is not None and pinned:
+        for row in fundamentals.latest_as_snapshots({"earnings"}, cutoff=cutoff, pinned=pinned,
+                                                     parts={"calendar"}).itertuples(index=False):
+            # The calendar source can give ET even for foreign listings.
+            from ..constants import MARKETS
+
+            session = date(pd.Timestamp(row.source_time).tz_convert(MARKETS[row.market][1])) if pd.notna(row.source_time) else row.period
+            regional[(row.market, row.symbol, session)].append(
+                {"source": "Yahoo earnings calendar", "available_at": row.available_at.isoformat(),
+                 "announced_at": row.source_time if pd.notna(row.source_time) else None, "session": session})
+    return {"sources": documents, "earnings": earnings, "schedules": schedules, "events": events,
+            "yahoo_earnings": regional, "fundamentals_commits": pinned}
 
 
 def tag_context(calendar, symbol, market, session, previous=None):
@@ -66,12 +79,16 @@ def tag_context(calendar, symbol, market, session, previous=None):
     tags = {}
     for kind in EVENT_KINDS:
         if kind == "earnings":
-            matched = calendar["earnings"].get((symbol, session), []) if market == "US" else []
+            nasdaq = calendar["earnings"].get((symbol, session), []) if market == "US" else []
+            yahoo = calendar.get("yahoo_earnings", {}).get((market, symbol, session), [])
+            matched = [*nasdaq, *yahoo]
             docs = calendar["sources"]
             covered = [docs[d] for d in (previous, session) if market == "US" and d in docs and docs[d]["rows_available"]]
             state = "calendar_listed" if matched else "covered_no_listing" if len(covered) == 2 else "unknown"
             tags[kind] = {"status": state, "events": matched,
-                          "source_coverage": [r["url"] for r in covered], "scope": "Nasdaq earnings calendar"}
+                          "source_coverage": [r["url"] for r in covered] + (["Yahoo earnings calendar"] if yahoo else []),
+                          "scope": "Nasdaq earnings calendar" if market == "US" and not yahoo else
+                          "Yahoo earnings calendar" if market != "US" else "Nasdaq and Yahoo earnings calendars"}
         else:
             matched = [r for r in calendar["events"] if r["kind"] == kind and r["market"] == market
                        and r["date"] == session and r.get("symbol", symbol) == symbol]

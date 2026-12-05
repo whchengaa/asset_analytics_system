@@ -132,19 +132,21 @@ async function readPost(tab, record) {
   };
 }
 
-function verify(record, detail) {
+function verify(record, detail, { quoteTarget, mediaComplete }) {
   const expectedId = postId(record.id);
-  const idMatches = Boolean(detail && detail.id === expectedId && /\/comments\/[^/]+\//.test(detail.resolvedUrl));
-  const titleMatches = Boolean(detail && normalize(detail.title) === normalize(record.title));
+  const resolvedId = detail ? new URL(detail.resolvedUrl).pathname.match(/\/comments\/([^/]+)(?:\/|$)/)?.[1] : null;
+  const idMatches = detail?.id === expectedId && resolvedId === expectedId;
+  const titleMatches = Boolean(normalize(detail?.title) && (quoteTarget || normalize(detail.title) === normalize(record.title)));
   const opening = record.text || record.mainText || record.feed?.text || "";
   const openingMatches = textMatchesOpening(opening, detail?.text || "");
   const expanded = detail?.truncated === false;
   const observedTimestamp = Date.parse(detail?.datetime || "");
   const listedTimestamp = Date.parse(record.datetime || "");
   const timestampTolerance = record.timestamp_precision === "seconds" ? 999 : 0;
-  const timestampMatches = Number.isFinite(observedTimestamp) && Number.isFinite(listedTimestamp)
-    && Math.abs(observedTimestamp - listedTimestamp) <= timestampTolerance;
-  const verified = idMatches && titleMatches && (openingMatches === null || openingMatches) && expanded && timestampMatches;
+  const timestampMatches = Number.isFinite(observedTimestamp) && (quoteTarget || (Number.isFinite(listedTimestamp)
+    && Math.abs(observedTimestamp - listedTimestamp) <= timestampTolerance));
+  const verified = idMatches && titleMatches && (openingMatches === null || openingMatches)
+    && expanded && timestampMatches && mediaComplete;
   return {
     status: verified ? "verified" : "unresolved",
     basis: "built_in_browser_detail",
@@ -153,15 +155,17 @@ function verify(record, detail) {
     opening_matches: openingMatches,
     expanded,
     timestamp_matches: timestampMatches,
+    media_complete: mediaComplete,
     reason: verified ? "" : !idMatches ? "The requested post ID is not present on the detail page"
       : !titleMatches ? "The detail title does not exactly match the feed card"
       : openingMatches === false ? "The detail post text does not start with the feed-card opening"
       : !expanded ? "Post text remains collapsed or truncated"
-      : "The detail timestamp is missing or differs from the feed card",
+      : !timestampMatches ? "The detail timestamp is missing or differs from the feed card"
+      : "The post media or the full gallery sequence could not be verified",
   };
 }
 
-export async function capturePost(tab, record, { attempts = 3, maxGallerySlides = 40, followQuote = true } = {}) {
+export async function capturePost(tab, record, { attempts = 3, maxGallerySlides = 40, followQuote = true, quoteTarget = false } = {}) {
   const expectedId = postId(record.id);
   if (!expectedId || !record.url) throw new Error("A Reddit post ID and detail URL are required");
   let detail = null, evidence = null, galleryImages = [], galleryState = null;
@@ -199,8 +203,18 @@ export async function capturePost(tab, record, { attempts = 3, maxGallerySlides 
         detail = await readPost(tab, record);
       }
       galleryImages = [];
+      galleryState = null;
+      const visited = new Set();
+      let mediaComplete = detail?.mediaCaptureStatus === "verified";
+      const galleryTotal = detail?.gallery?.total;
       for (let slide = 0; detail && slide < maxGallerySlides; slide++) {
         const slideNumber = detail.gallery?.current || (slide + 1);
+        mediaComplete &&= detail.mediaCaptureStatus === "verified";
+        if (galleryTotal !== undefined) {
+          mediaComplete &&= detail.gallery?.total === galleryTotal && slideNumber === slide + 1
+            && detail.images.length > 0;
+          visited.add(slideNumber);
+        }
         for (const image of detail.images) {
           const key = image.source_asset_id || image.src;
           const existing = galleryImages.find(item => (item.source_asset_id || item.src) === key);
@@ -220,7 +234,11 @@ export async function capturePost(tab, record, { attempts = 3, maxGallerySlides 
         detail = await readPost(tab, record);
       }
       if (detail) detail = { ...detail, images: galleryImages, gallery: galleryState };
-      evidence = verify(record, detail);
+      const hasGallery = galleryTotal !== undefined || /gallery|multi_media/i.test(detail?.rawAttributes?.["post-type"] || "");
+      mediaComplete &&= hasGallery
+        ? Boolean(galleryState && !galleryState.hasNext && visited.size === galleryTotal && galleryImages.length >= galleryTotal)
+        : !galleryState?.hasNext;
+      evidence = verify(record, detail, { quoteTarget, mediaComplete });
       if (evidence.status === "verified") break;
     } catch (error) {
       evidence = { status: "unresolved", basis: "built_in_browser_detail", reason: String(error) };
@@ -239,12 +257,15 @@ export async function capturePost(tab, record, { attempts = 3, maxGallerySlides 
   };
   if (detail?.quote?.url && followQuote) {
     const match = detail.quote.url.match(/\/comments\/([^/]+)/);
-    const quoteRecord = { id: match?.[1] || "", url: detail.quote.url, datetime: "", author: "", title: "", text: detail.quote.text || "" };
+    const quoteRecord = { id: match?.[1] || "", url: detail.quote.url };
     if (quoteRecord.id) {
-      const quotedCapture = await capturePost(tab, quoteRecord, { attempts, maxGallerySlides, followQuote: false });
+      const quotedCapture = await capturePost(tab, quoteRecord, { attempts, maxGallerySlides, followQuote: false, quoteTarget: true });
       result.quotedCapture = quotedCapture;
       result.quote.verification = { status: quotedCapture.verified ? "verified" : "unresolved", reason: quotedCapture.capture_status };
-      if (quotedCapture.detail) result.quote.text = quotedCapture.detail.text;
+      if (quotedCapture.verified) {
+        result.quote.text = quotedCapture.detail.text;
+        result.quote.published_at = quotedCapture.detail.datetime;
+      }
     }
   }
   return result;

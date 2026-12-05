@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 
-def main():
-    from market_analysis.paths import PROJECT_DIR
+from market_analysis.reports.recipe_replay import replay_job
+
+
+@replay_job('market-bottom-2026-11-04', 'output/runs/investment-research/2026-11-04_market_bottom_ai_trade_plan')
+def main(work):
     import json, math
 
-    OUT = PROJECT_DIR / "output/research/2026-11-04_market_bottom_ai_trade_plan"
+    OUT = work
     m = json.loads((OUT / "metrics.json").read_text())
     symbols = "MSFT NVDA AMZN TSM AAPL AVGO AMD MU ASML ETN CDNS CRWD CRM ADBE STM FSLR ON GEV QCOM META CRDO ARM PLTR NET DDOG DELL HPE SMCI ORCL NBIS LRCX AMAT SNPS VRT GOOG TSEM FN MRVL LITE COHR CIEN SNDK WDC STX CRWV IREN BE TXN KLAC AAOI".split()
     assert len(symbols) == 50

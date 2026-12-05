@@ -30,18 +30,34 @@ from reportlab.platypus import (
 )
 
 
-def main() -> None:
+def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True)
-    parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--header", default="SEVEN-DAY MARKET SUMMARY  |  25 OCT - 1 NOV 2026")
-    parser.add_argument("--footer", default="Source-based review | Window ends 1 Nov 2026, 16:00 HKT")
-    parser.add_argument("--title", default="Seven-day market summary | 25 October - 1 November 2026")
-    args = parser.parse_args()
+    parser.add_argument("--output", type=Path, help="Explicit destination for a standalone PDF")
+    from ..publications import FAMILIES, publish_file
+
+    parser.add_argument("--family", choices=FAMILIES)
+    parser.add_argument("--run-id", help="Source run for a library edition")
+    parser.add_argument("--header")
+    parser.add_argument("--footer")
+    parser.add_argument("--title")
+    parser.add_argument("--edition", help="Report edition shown in the page footer")
+    args = parser.parse_args(argv)
     from ..paths import project_output
 
-    source, output = args.source.resolve(), project_output(args.output)
-    output.parent.mkdir(parents=True, exist_ok=True)
+    source = args.source.resolve()
+    if args.output is None and not (args.family and args.edition and args.run_id):
+        parser.error("Supply --output, or --family, --edition and --run-id to publish")
+    output = project_output(args.output) if args.output is not None else None
+    heading = re.search(r"^#\s+(.+)$", source.read_text(encoding="utf-8"), re.MULTILINE)
+    args.title = args.title or (heading[1].strip() if heading else source.stem)
+    args.header = args.header or args.title
+    args.footer = args.footer or args.edition or args.title
+    if output:
+        from ..paths import OUTPUT_DIR
+        if output.parent.parent.parent.resolve() == (OUTPUT_DIR / "reports").resolve() and output.parent.parent.name in FAMILIES:
+            parser.error("Use --family, --edition and --run-id to write a managed publication")
+        output.parent.mkdir(parents=True, exist_ok=True)
 
     with tempfile.TemporaryDirectory(prefix="market-summary-") as temp:
         html_path = Path(temp) / "report.html"
@@ -167,7 +183,7 @@ def main() -> None:
     class SummaryDoc(BaseDocTemplate):
         def __init__(self):
             super().__init__(
-                str(output),
+                str(build_path), invariant=1,
                 pagesize=A4,
                 leftMargin=left,
                 rightMargin=right,
@@ -299,11 +315,19 @@ def main() -> None:
         elif tag == "hr":
             append(HRFlowable(width="100%", thickness=0.4, color=HexColor("#CBD7DF")))
     flush_ticker()
-    doc = SummaryDoc()
-    doc.title = clean(args.title)
-    doc.author = "Investment Analysis"
-    doc.subject = "Integrated market, sector and ticker analysis from local research sources"
-    doc.build(story)
+    from ..storage import copy_artifact
+    with tempfile.TemporaryDirectory(prefix="market-render-") as staging:
+        build_path = Path(staging) / "report.pdf"
+        doc = SummaryDoc()
+        doc.title = clean(args.title)
+        doc.author = "Investment Analysis"
+        doc.subject = clean(args.title)
+        doc.build(story)
+        if output is None:
+            output = publish_file(build_path, family=args.family, edition=args.edition,
+                                  title=args.title, run_id=args.run_id, revise=True)
+        else:
+            copy_artifact(build_path, output)
     print(output)
 
 

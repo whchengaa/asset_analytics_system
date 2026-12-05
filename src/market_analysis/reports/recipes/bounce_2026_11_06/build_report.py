@@ -2,7 +2,11 @@
 from __future__ import annotations
 
 
-def main():
+from market_analysis.reports.recipe_replay import publish_recipe, replay_job
+
+
+@replay_job('bounce-2026-11-06', 'output/runs/investment-research/bounce_2026-11-06')
+def main(work):
     from market_analysis.paths import PROJECT_DIR, REPOSITORY_DIR
     from pathlib import Path
     import json, math, copy, io, hashlib
@@ -25,9 +29,9 @@ def main():
     from pypdf.generic import RectangleObject
 
     ROOT = REPOSITORY_DIR
-    TMP = PROJECT_DIR / "output/research/bounce_2026-11-06"
-    RUN = PROJECT_DIR / "output/market_report_20261106_211428"
-    FINAL = PROJECT_DIR / "output/pdf/2026-11-06_US_open_rebound_and_50_stock_ranking.pdf"
+    TMP = work
+    RUN = PROJECT_DIR / "output/runs/market-report/market_report_20261106_211428"
+    FINAL = work / "2026-11-06_US_open_rebound_and_50_stock_ranking.pdf"
     M = {x["symbol"]: x for x in json.loads((TMP / "metrics.json").read_text())}
     DATA = [
         (
@@ -1181,6 +1185,8 @@ def main():
             indent=2,
         )
     )
+
+    print(publish_recipe(work, staged, family="investment-research", edition="2026-11-06", title="us-open-rebound-and-50-stock-ranking"))
 
 
 if __name__ == "__main__":

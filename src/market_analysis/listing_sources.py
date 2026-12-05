@@ -36,6 +36,13 @@ URLS = {
     "hkex": "https://www.hkex.com.hk/eng/services/trading/securities/securitieslists/ListOfSecurities.xlsx",
     "sse_main_a": _sse_directory(1), "sse_main_b": _sse_directory(2), "sse_star": _sse_directory(8),
     "szse_a": _szse_directory(1), "szse_b": _szse_directory(2), "szse_cdr": _szse_directory(3),
+    # SSE fund type 00 covers active, passive and exchange-traded money-market ETFs.
+    "sse_etfs": "https://query.sse.com.cn/commonSoaQuery.do?" + urlencode({
+        "sqlId": "FUND_LIST", "fundType": "00", "subClass": "", "etfApType": "", "pagecache": "false",
+        "isPagination": "true", "pageHelp.pageSize": 2000, "pageHelp.pageNo": 1,
+        "pageHelp.beginPage": 1, "pageHelp.endPage": 1, "pageHelp.cacheSize": 1,
+    }),
+    "szse_etfs": "https://www.szse.cn/api/report/ShowReport?SHOWTYPE=xlsx&CATALOGID=1000_lf&TABKEY=tab1&selectJjlb=ETF",
     "twse": "https://isin.twse.com.tw/isin/e_C_public.jsp?strMode=2",
     "tpex": "https://isin.twse.com.tw/isin/e_C_public.jsp?strMode=4",
     "krx_kind": "https://kind.krx.co.kr/corpgeneral/corpList.do?method=download",
@@ -47,6 +54,7 @@ SOURCES = {
     "SH": ("sse_main_a", "sse_main_b", "sse_star"), "SZ": ("szse_a", "szse_b", "szse_cdr"),
     "TW": ("twse", "tpex"), "KR": ("krx_kind", "naver_kr_etfs"), "JP": ("jpx",),
 }
+MAINLAND_ETF_SOURCES = {"SH": "sse_etfs", "SZ": "szse_etfs"}
 SOURCE_SUFFIXES = {
     "hkex": ".xlsx", "jpx": ".xlsx", "twse": ".html", "tpex": ".html",
     "krx_kind": ".html", "naver_kr_etfs": ".json",
@@ -213,26 +221,32 @@ def parse_hk(content):
     return result
 
 
-def _mainland_row(code, name, source, board, share_class, currency, listed_at):
+def _mainland_row(code, name, source, category, currency, listed_at, *, kind="equity", share_class=None):
     if not re.fullmatch(r"[0-9]{6}", code) or not name or not listed_at:
         raise ValueError(f"Invalid {source} listing: {code!r}, {name!r}, {listed_at!r}")
     market, suffix, exchange = ("SH", ".SS", "SSE") if source.startswith("sse_") else ("SZ", ".SZ", "SZSE")
-    return dict(symbol=code + suffix, source_symbol=code, name=name, market=market, kind="equity",
-                source=source, exchange=exchange, source_category=board, share_class=share_class,
-                currency=currency, listed_at=listed_at)
+    row = dict(symbol=code + suffix, source_symbol=code, name=name, market=market, kind=kind,
+               source=source, exchange=exchange, source_category=category, currency=currency, listed_at=listed_at)
+    if share_class is not None:
+        row["share_class"] = share_class
+    return row
 
 
-def parse_sse(content, source):
-    stock_type, board = {"sse_main_a": ("1", "Main Board"), "sse_main_b": ("2", "Main Board"),
-                         "sse_star": ("8", "STAR")}[source]
+def _sse_single_page(content, source):
     response = json.loads(content)
     listings = response.get("result")
     page = response.get("pageHelp") or {}
     if (not isinstance(listings, list) or page.get("total") != len(listings)
             or page.get("pageCount") != 1 or page.get("pageNo") != 1):
         raise ValueError(f"Incomplete {source} listing directory")
+    return listings
+
+
+def parse_sse(content, source):
+    stock_type, board = {"sse_main_a": ("1", "Main Board"), "sse_main_b": ("2", "Main Board"),
+                         "sse_star": ("8", "STAR")}[source]
     result = []
-    for row in listings:
+    for row in _sse_single_page(content, source):
         if row["STOCK_TYPE"] != stock_type:
             raise ValueError(f"Unexpected stock type in {source}")
         if row["DELIST_DATE"] not in {"-", "", None}:
@@ -240,8 +254,8 @@ def parse_sse(content, source):
         b_share = source == "sse_main_b"
         code = row["B_STOCK_CODE" if b_share else "A_STOCK_CODE"]
         share_class = "B" if b_share else "CDR" if source == "sse_star" and code.startswith("689") else "A"
-        result.append(_mainland_row(code, row["SEC_NAME_CN"], source, board, share_class,
-                                    "USD" if b_share else "CNY", row["LIST_DATE"]))
+        result.append(_mainland_row(code, row["SEC_NAME_CN"], source, board, "USD" if b_share else "CNY",
+                                    row["LIST_DATE"], share_class=share_class))
     return result
 
 
@@ -261,15 +275,52 @@ def parse_szse(content, source):
                                         for key in (code_key, name_key, date_key, "板块"))
         if not any((code, name, listed_at, board)):
             continue
-        result.append(_mainland_row(code, name, source, board, share_class,
-                                    "HKD" if share_class == "B" else "CNY", listed_at))
+        result.append(_mainland_row(code, name, source, board, "HKD" if share_class == "B" else "CNY",
+                                    listed_at, share_class=share_class))
+    return result
+
+
+def parse_sse_etfs(content):
+    source = "sse_etfs"
+    result = []
+    for fund in _sse_single_page(content, source):
+        if fund["fundType"] != "00" or fund["etfApType"] not in {"0", "1"} or not fund["subClass"]:
+            raise ValueError(f"Unexpected fund type in {source}: {fund['fundCode']}")
+        row = _mainland_row(fund["fundCode"], fund["secNameFull"], source, "ETF", "CNY", fund["listingDate"],
+                            kind="etf")
+        row.update(source_subcategory=fund["subClass"], active=fund["etfApType"] == "1")
+        result.append(row)
+    return result
+
+
+def parse_szse_etfs(content):
+    source = "szse_etfs"
+    columns = ("基金代码", "基金简称", "基金类别", "投资类别", "上市日期")
+    rows = iter(xlsx_rows(content))
+    header = {re.sub(r"\s+", "", value): key for key, value in next(rows, {}).items()}
+    if not set(columns) <= header.keys():
+        raise ValueError(f"Changed {source} listing schema")
+    result = []
+    for row in rows:
+        code, name, category, investment_type, listed_at = (row.get(header[key], "").strip() for key in columns)
+        if not any((code, name, category, investment_type, listed_at)):
+            continue
+        if category != "ETF":
+            raise ValueError(f"Unexpected fund type in {source}: {code} ({category})")
+        listing = _mainland_row(code, name, source, category, "CNY", listed_at, kind="etf")
+        listing["source_subcategory"] = investment_type
+        result.append(listing)
     return result
 
 
 def _parse_source(content, name):
     if name == "hkex":
         return parse_hk(content)
-    if name.startswith("sse_"):
+    if name == "sse_etfs":
+        rows = parse_sse_etfs(content)
+    elif name == "szse_etfs":
+        rows = parse_szse_etfs(content)
+    elif name.startswith("sse_"):
         rows = parse_sse(content, name)
     elif name.startswith("szse_"):
         rows = parse_szse(content, name)
@@ -284,7 +335,7 @@ def _parse_source(content, name):
     else:
         return parse_us(content, name)
     if len({row["symbol"] for row in rows}) != len(rows):
-        raise ValueError(f"Duplicate stock codes in {name} listing directory")
+        raise ValueError(f"Duplicate security codes in {name} listing directory")
     return rows
 
 
@@ -310,10 +361,16 @@ def atomic_bytes(path, content):
         Path(temp).unlink(missing_ok=True)
 
 
-def load_listings(market, root, policy, *, refresh=False, fetch=fetch_source, now=None):
+def load_listings(market, root, policy, *, refresh=False, fetch=fetch_source, now=None, asset_types=("equity",)):
     now = now or datetime.now(timezone.utc)
     rows, provenance = [], []
-    for name in SOURCES[market]:
+    names = SOURCES[market]
+    if market in MAINLAND_ETF_SOURCES:
+        if "equity" not in asset_types:
+            names = ()
+        if "etf" in asset_types:
+            names += (MAINLAND_ETF_SOURCES[market],)
+    for name in names:
         folder = Path(root) / "sources" / name
         latest = folder / "latest.json"
         meta = json.loads(latest.read_text()) if latest.exists() else None

@@ -1,0 +1,27 @@
+# Hong Kong listed stocks and ETFs.
+schema_version = 1
+registry_name = "hk"
+
+[download]
+workers = 16
+batch_size = 10
+max_backfill_symbols_per_run = 200
+
+[rate_limit]
+min_request_interval_seconds = 0.125
+request_jitter_seconds = 0.125
+max_requests_per_run = 500
+stop_on_rate_limit = true
+cooldown_minutes = 10.0
+max_cooldown_minutes = 10.0
+
+[groups.hk_equities]
+market = "HK"
+asset_type = "equity"
+mode = "all_listed"
+include_reits = true
+
+[groups.hk_etfs]
+market = "HK"
+asset_type = "etf"
+mode = "all_listed"

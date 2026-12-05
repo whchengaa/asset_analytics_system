@@ -1,7 +1,7 @@
 """Refresh valuation snapshots for an existing chart export."""
 import json
 from pathlib import Path
-import sys
+import argparse
 
 from market_analysis.assets import audit_assets, consolidate_assets
 from market_analysis.instruments import Instrument
@@ -14,7 +14,14 @@ from market_analysis.valuations import load_valuations, valuation_table
 from market_analysis.workflows import load_config
 
 
-def main(folder):
+def main(folder=None):
+    from market_analysis.paths import project_output
+
+    if folder is None:
+        parser = argparse.ArgumentParser(description=__doc__)
+        parser.add_argument("folder", type=Path)
+        folder = parser.parse_args().folder
+    folder = project_output(folder)
     manifest = json.loads((folder / "manifest.json").read_text())
     items = [Instrument(**row) for row in manifest["instruments"]]
     settings = load_universe_config()
@@ -49,4 +56,4 @@ def main(folder):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(Path(sys.argv[1])))
+    raise SystemExit(main())

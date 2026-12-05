@@ -76,8 +76,10 @@ def select_universe(config, *, root=None, refresh=False, fetch=None):
             continue
         if group.market not in listings:
             kwargs = dict(fetch=fetch) if fetch else {}
+            asset_types = {g.asset_type for g in config.groups.values()
+                           if g.enabled and g.mode == "all_listed" and g.market == group.market}
             listings[group.market], sources = load_listings(
-                group.market, root, config.discovery, refresh=refresh, **kwargs
+                group.market, root, config.discovery, refresh=refresh, asset_types=asset_types, **kwargs
             )
             provenance.extend(sources)
         kinds = {"etf"} if group.asset_type == "etf" else {"equity"}

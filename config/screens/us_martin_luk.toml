@@ -1,0 +1,44 @@
+name = "us_martin_luk"
+markets = ["US"]
+asset_types = ["stock"]
+
+[common]
+# Luk favored ADR above 5%. The screen allows 4–5% when the remaining tests pass.
+min_price = 5.0
+min_median_dollar_volume = 10000000
+adr_sessions = 20
+min_adr = 0.04
+preferred_adr = 0.05
+min_sessions = 100
+trend_sessions = 21
+min_directional_return = 0.08
+# Maximum distance for a level touch, as a multiple of the stock's ADR.
+touch_adr = 0.35
+
+[long_pullback]
+high_sessions = 12
+low_sessions = 3
+min_drawdown = 0.035
+max_drawdown = 0.18
+max_close_from_support_adr = 0.85
+avwap_min_age = 6
+avwap_max_age = 40
+
+[long_breakout]
+base_sessions = 8
+max_base_range = 0.14
+max_base_range_adr = 2.5
+max_recent_adr_ratio = 0.85
+max_distance_from_pivot_adr = 0.42
+min_breakout_volume_ratio = 1.15
+
+[short_bounce]
+break_window = 15
+min_room_to_low_adr = 1.20
+max_close_from_resistance_adr = 0.85
+min_completed_weeks = 18
+
+[execution]
+# Applied by the trader after an intraday trigger. These are planning fields.
+max_stop = 0.05
+max_stop_as_adr = 0.50

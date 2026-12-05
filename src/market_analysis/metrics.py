@@ -6,12 +6,19 @@ import re
 import numpy as np
 import pandas as pd
 
-from .prices import bollinger_bands, moving_average, relative_strength_index
+from .prices import average_volume, bollinger_bands, moving_average, relative_strength_index, simple_atr
 
 TIMEFRAMES = ("daily", "weekly")
 MA_WINDOWS = (10, 20, 50, 150, 200)
-METRIC_VERSION = 3
+METRIC_VERSION = 4
 MARKET_CAP_USD = "fundamental.market_cap_usd"
+EPS_REVISION_30D = "fundamental.eps_revision_30d"
+FUNDAMENTAL_METRICS = {
+    EPS_REVISION_30D: ("per_share", "estimates"),
+    "fundamental.forward_pe": ("ratio", "valuations"),
+    "fundamental.operating_margin": ("fraction", "statements"),
+    "fundamental.fund_expense_ratio": ("fraction", "funds"),
+}
 BASE_METRICS = tuple(
     f"{timeframe}.{metric}"
     for timeframe in TIMEFRAMES
@@ -39,9 +46,18 @@ def metric_definition(name):
         raise ValueError("Metric name must be a string")
     if name == MARKET_CAP_USD:
         return Metric(name, "fundamental", "market_cap", (), "usd", 0)
+    if name in FUNDAMENTAL_METRICS:
+        unit, dataset = FUNDAMENTAL_METRICS[name]
+        return Metric(name, "fundamental", dataset, (), unit, 0)
     timeframe, _, expression = name.partition(".")
     if timeframe not in TIMEFRAMES:
         raise ValueError(f"Use daily.* or weekly.* for metric {name!r}")
+    grail_units = {"raschke_confirmed": "count", "raschke_stop": "price",
+                   "raschke_target": "price", "raschke_reward_risk": "ratio"}
+    if timeframe == "daily" and expression in grail_units:
+        return Metric(name, timeframe, expression, (), grail_units[expression], 29)
+    if name == "daily.median_traded_value_20":
+        return Metric(name, timeframe, "median_traded_value", (20,), "quote_value", 20)
     if expression in {"open", "high", "low", "close", "volume"}:
         unit = "volume" if expression == "volume" else "price"
         return Metric(name, timeframe, expression, (), unit, 1)
@@ -59,7 +75,7 @@ def metric_definition(name):
                 "prior_low": "price", "drawdown": "fraction", "recovery": "fraction", "volatility": "fraction",
                 "range_ratio": "ratio", "quiet_volume": "ratio",
             }[kind]
-            bars = window if kind in {"sma", "green_candles"} else window + 1
+            bars = window if kind in {"sma", "green_candles", "drawdown", "recovery"} else window + 1
             return Metric(name, timeframe, kind, (window,), unit,
                           2 * window if kind in {"range_ratio", "quiet_volume"} else bars)
     match = re.fullmatch(r"bb_(\d{1,4})_(\d{1,3}(?:p\d{1,4})?)_(middle|upper|lower)", expression)
@@ -94,6 +110,7 @@ class MetricSeries:
         self.close = bars["Close"]
         self.smas = {}
         self.bands = {}
+        self.raschke = None
 
     def sma(self, window):
         if window not in self.smas:
@@ -102,6 +119,14 @@ class MetricSeries:
 
     def series(self, metric):
         kind = metric.kind
+        if kind.startswith("raschke_"):
+            from .raschke import pullback_levels
+
+            if self.raschke is None:
+                self.raschke = pullback_levels(self.bars)
+            return self.raschke[kind]
+        if kind == "median_traded_value":
+            return (self.close * self.bars.Volume).rolling(metric.periods[0]).median()
         if kind in {"open", "high", "low", "close", "volume"}:
             return self.bars[kind.title()].astype(float)
         window, *extra = metric.periods
@@ -154,13 +179,9 @@ class MetricSeries:
             return average / earlier.where(earlier.gt(0))
         if kind == "volume_ratio":
             volume = self.bars["Volume"]
-            baseline = volume.shift().rolling(window).mean()
+            baseline = average_volume(volume, window, include_current=False)
             return volume / baseline.where(baseline.gt(0))
-        # Match the existing research screen's simple mean of true range.
-        high, low = self.bars["High"], self.bars["Low"]
-        prev = self.close.shift()
-        ranges = pd.concat([high - low, (high - prev).abs(), (low - prev).abs()], axis=1)
-        return ranges.max(axis=1, skipna=False).rolling(window).mean()
+        return simple_atr(self.bars, window)
 
     def latest(self, metric):
         if len(self.bars) < metric.minimum_bars:

@@ -259,7 +259,7 @@ class DiscoveryWorkflowTest(unittest.TestCase):
             idx = pd.to_datetime(["2026-10-29", "2026-10-30"])
             frame = pd.DataFrame({name: [100., 101.] for name in ("Open", "High", "Low", "Close", "Adj Close", "Volume")}, index=idx)
             for symbol in ("SMALL", "FUND", "PREF", "OFFLIST"):
-                cache.save(Instrument(symbol, symbol, "US", "USD"), frame, {"last_check_at": str(CUT)})
+                cache.save(Instrument(symbol, symbol, "US", "USD"), frame, {"observed_at": str(CUT)})
             path, _ = scan(settings, CUT, scope="us_listed", progress=None)
             observations = {r["symbol"]: r for r in json.loads((path / "observations.json").read_text())}
             self.assertEqual(set(observations), set(directory))
@@ -285,7 +285,7 @@ class DiscoveryWorkflowTest(unittest.TestCase):
             frame = pd.DataFrame({name: [100.0, 101.0] for name in ("Open", "High", "Low", "Close", "Adj Close", "Volume")},
                                  index=idx)
             for symbol, market, kind, cap, stamp in items:
-                cache.save(Instrument(symbol, symbol, market, "USD", kind), frame, {"last_check_at": str(CUT)})
+                cache.save(Instrument(symbol, symbol, market, "USD", kind), frame, {"observed_at": str(CUT)})
                 quote = "2026-10-30T20:00:01Z" if symbol != "OLD" else "2026-10-19T20:00:01Z"
                 if symbol != "OLD":
                     stamp = "2026-10-30T21:00:01Z"
@@ -309,7 +309,7 @@ class DiscoveryWorkflowTest(unittest.TestCase):
                 frame = pd.DataFrame({"Open": c - .2, "High": c + 1, "Low": c - 1, "Close": c,
                                       "Adj Close": c, "Volume": 10000.}, index=dates)
                 cache.save(Instrument(symbol, symbol, "US", "USD"), frame,
-                           {"last_check_at": "2026-10-30T20:30:00Z"})
+                           {"observed_at": "2026-10-30T20:30:00Z"})
             run, coverage = scan(settings, CUT, progress=None)
             self.assertEqual(coverage, {"fresh": 6})
             self.assertEqual(scan(settings, CUT, progress=None)[0], run)

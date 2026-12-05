@@ -7,7 +7,7 @@ import tomllib
 
 import pandas as pd
 
-from ..metrics import MARKET_CAP_USD, metric_definition
+from ..metrics import FUNDAMENTAL_METRICS, MARKET_CAP_USD, metric_definition
 from ..paths import CONFIG_DIR, PROJECT_DIR, project_output
 from ..screen_rules import load_screen, validate_rule
 
@@ -94,25 +94,31 @@ def load_settings(mode, name, overrides=None):
                 target = target[part]
         target[parts[-1]] = value
     common = {"name", "start", "end", "as_of", "symbols", "watchlist", "all_cached", "screen",
-              "screen_archive", "screen_lag", "screen_valid_sessions", "price_basis",
+              "universe_history", "screen_archive", "screen_lag", "screen_valid_sessions", "price_basis",
               "close_delay_minutes", "chart_before", "chart_after", "chart_indicators", "category",
-              "cache_format"}
+              "cache_format", "fundamentals_commits", "price_revision_policy"}
     event = {"event", "event_label", "horizons", "horizon_unit", "endpoint_policy", "cooldown",
              "reference", "endpoint", "outcome", "yield_multiplier", "outcome_end"}
     portfolio = {"entry", "exit", "base_currency", "capital", "allocation", "allocation_mode",
                  "max_positions", "commission_bps", "slippage_bps", "fx", "fx_max_age_days",
-                 "instrument_models", "benchmark", "signal_sources"}
+                 "instrument_models", "benchmark", "signal_sources", "benchmark_return_basis",
+                 "classifications", "risk_sessions_per_year", "liquidity_scenario", "analytics_inputs"}
     extra = raw.keys() - common - (event if mode == "study" else portfolio)
     if extra:
         raise ValueError(f"Unknown settings: {sorted(extra)}")
-    if sum(key in raw for key in ("symbols", "watchlist", "all_cached")) != 1:
-        raise ValueError("Select symbols, watchlist, or all_cached = true")
+    if sum(key in raw for key in ("symbols", "watchlist", "all_cached", "universe_history")) != 1:
+        raise ValueError("Select symbols, watchlist, all_cached or universe_history")
     if "symbols" in raw:
         if not isinstance(raw["symbols"], list) or not raw["symbols"]:
             raise ValueError("symbols must be a nonempty list")
         raw["symbols"] = sorted(set(map(symbol, raw["symbols"])))
     if "all_cached" in raw and raw["all_cached"] is not True:
         raise ValueError("all_cached must be true")
+    if "fundamentals_commits" in raw:
+        pins = raw["fundamentals_commits"]
+        if not isinstance(pins, list) or any(not isinstance(pin, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", pin)
+                                             for pin in pins):
+            raise ValueError("fundamentals_commits must be an array of stored manifest IDs")
     if "screen" in raw and "screen_archive" in raw:
         raise ValueError("Select a recomputed screen or an archived screen")
     start, end = day(raw["start"]), day(raw["end"])
@@ -129,6 +135,9 @@ def load_settings(mode, name, overrides=None):
         raise ValueError("Unknown price_basis")
     if raw.get("cache_format", "parquet") not in {"parquet", "csv"}:
         raise ValueError("Unknown cache_format")
+    raw.setdefault("price_revision_policy", "reconstruct")
+    if raw["price_revision_policy"] not in {"reconstruct", "verified_by_cutoff"}:
+        raise ValueError("price_revision_policy must be reconstruct or verified_by_cutoff")
     raw.setdefault("price_basis", "adjusted")
     raw.setdefault("name", path.stem)
     screen = None
@@ -137,18 +146,19 @@ def load_settings(mode, name, overrides=None):
         raise ValueError("chart_indicators must be a list of metric names")
     if not isinstance(raw["name"], str) or not raw["name"].strip():
         raise ValueError("name must be a nonempty string")
-    refs = set(indicators)
+    technical_refs = set(indicators)
+    for key in (("event",) if mode == "study" else ("entry", "exit")):
+        technical_refs.update(temporal_refs(raw[key]))
+    refs = set(technical_refs)
     if "screen" in raw:
         screen_path = raw["screen"]
         screen_path = (CONFIG_DIR / "screens" / f"{screen_path}.toml"
                        if re.fullmatch(r"[\w-]+", screen_path) else PROJECT_DIR / screen_path)
         screen = load_screen(project_output(screen_path))
-        if screen.levels is not None:
+        if screen.rule is None:
             raise ValueError("Use 'screen run --as-of' for [levels] screens; backtests require numeric screens")
         raw["screen_definition"] = screen.raw
         refs.update(screen.metrics)
-    for key in (("event",) if mode == "study" else ("entry", "exit")):
-        refs.update(temporal_refs(raw[key]))
     if mode == "study":
         horizons = raw.get("horizons", [5, 10, 20, 30, 60])
         if not isinstance(horizons, list) or not horizons:
@@ -173,6 +183,26 @@ def load_settings(mode, name, overrides=None):
         if raw["outcome"] == "basis_points" and "yield_multiplier" not in raw:
             raise ValueError("basis_points requires a verified yield_multiplier")
     else:
+        analytics = raw.get("analytics_inputs", {})
+        if (not isinstance(analytics, dict) or set(analytics) - {"factor_models", "benchmark_periods"}
+                or any(not isinstance(path, str) or not path.strip() for path in analytics.values())):
+            raise ValueError("analytics_inputs accepts paths for benchmark_periods and factor_models")
+        raw.setdefault("benchmark_return_basis", "cash_total_return")
+        if raw["benchmark_return_basis"] not in {"cash_total_return", "price"}:
+            raise ValueError("benchmark_return_basis must be cash_total_return or price")
+        raw["risk_sessions_per_year"] = integer(raw.get("risk_sessions_per_year", 252), "risk_sessions_per_year", 1)
+        for ticker, entry in raw.get("classifications", {}).items():
+            symbol(ticker)
+            if set(entry) - {"issuer", "sector", "available_at"} or pd.Timestamp(entry.get("available_at")).tz is None:
+                raise ValueError(f"{ticker}: classifications require timezone-aware available_at")
+            entry["available_at"] = pd.Timestamp(entry["available_at"]).isoformat()
+        if "liquidity_scenario" in raw:
+            scenario = raw["liquidity_scenario"]
+            if set(scenario) != {"impact_bps", "max_participation"}:
+                raise ValueError("liquidity_scenario requires impact_bps and max_participation")
+            number(scenario["impact_bps"], "impact_bps")
+            if not 0 < number(scenario["max_participation"], "max_participation") <= 1:
+                raise ValueError("max_participation must be in (0, 1]")
         raw["base_currency"] = raw.get("base_currency", "USD").upper()
         for key, default in (("capital", 100_000), ("allocation", 0.1), ("commission_bps", 0),
                              ("slippage_bps", 5)):
@@ -184,6 +214,8 @@ def load_settings(mode, name, overrides=None):
             raise ValueError("Fractional allocation cannot exceed 1")
         if max(raw["slippage_bps"], raw["commission_bps"]) >= 10_000:
             raise ValueError("Costs must be below 10,000 basis points per side")
+        if raw.get("liquidity_scenario", {}).get("impact_bps", 0) + raw["slippage_bps"] >= 10_000:
+            raise ValueError("Total per-side slippage must be less than 10,000 bps")
         raw["max_positions"] = integer(raw.get("max_positions", 10), "max_positions", 1)
         raw["fx_max_age_days"] = integer(raw.get("fx_max_age_days", 5), "fx_max_age_days", 1)
         for currency, route in raw.get("fx", {}).items():
@@ -205,4 +237,7 @@ def load_settings(mode, name, overrides=None):
     if MARKET_CAP_USD in refs:
         raise ValueError("Current market caps are unavailable in historical studies and backtests. "
                          "Use a point-in-time screen_archive for historical eligibility.")
-    return Settings(mode, path, raw, screen, tuple(metric_definition(ref) for ref in sorted(refs)), start, end)
+    if technical_refs & FUNDAMENTAL_METRICS.keys():
+        raise ValueError("Use fundamental fields in the historical selection screen.")
+    return Settings(mode, path, raw, screen, tuple(metric_definition(ref) for ref in sorted(refs)
+                                                   if ref not in FUNDAMENTAL_METRICS), start, end)

@@ -5,7 +5,7 @@ import json
 import pandas as pd
 
 from market_analysis import CacheStore, Instrument, ReportConfig, price_frame
-from market_analysis.paths import CACHE_DIR, OUTPUT_DIR
+from market_analysis.paths import CACHE_DIR
 from market_analysis.screening import technical_metrics
 from market_analysis.storage import atomic_csv
 from market_analysis.utils import atomic_json
@@ -30,8 +30,12 @@ EXPORT_SYMBOLS = [
 ]
 
 
-def main():
-    folder = OUTPUT_DIR / "research/alpha_2026-11-07"
+from market_analysis.reports.recipe_replay import replay_job
+
+
+@replay_job('alpha-2026-11-07', 'output/runs/investment-research/alpha_2026-11-07')
+def main(work):
+    folder = work
     store = CacheStore(ReportConfig(data_mode="cache_only"))
     universe_path = folder / "technical_screen.json"
     universe = (

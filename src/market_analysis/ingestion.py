@@ -17,8 +17,9 @@ from .config import ReportConfig
 from .constants import YIELD_SYMBOLS
 from .engine import MarketReport
 from .instruments import resolve_watchlist, Instrument
+from .listing_sources import MAINLAND_ETF_SOURCES
 from .network import NetworkGuard, DownloadPaused, RequestBudgetExceeded
-from .paths import PROJECT_DIR
+from .paths import PROJECT_DIR, run_root
 from .provider import YahooProvider
 from .universe import select_universe, save_selection, config_hash
 from .utils import atomic_json, package_versions
@@ -27,7 +28,7 @@ from .utils import atomic_json, package_versions
 def report_config(config, root, now):
     return ReportConfig(
         cache_dir=root / "data/market_cache",
-        output_dir=root / "output/research/market_coverage",
+        output_dir=run_root("market-coverage", root),
         fetch_start=str(
             (now.tz_localize(None).normalize() - pd.DateOffset(years=config.history.years)).date()
         ),
@@ -71,6 +72,29 @@ def validate_item(row, item):
             metadata_note="Raw provider yield level; percent scaling unverified; no conversion applied",
         )
     if expected and actual != expected:
+        mainland_source = MAINLAND_ETF_SOURCES.get(item.market)
+        if (
+            expected == "etf"
+            and actual == "equity"
+            and mainland_source
+            and row["market"] == item.market
+            and row["symbol"] == item.symbol
+            and item.currency == "CNY"
+            and any(
+                record.get("source") == mainland_source
+                and record.get("market") == item.market
+                and record.get("symbol") == item.symbol
+                and record.get("kind") == "etf"
+                and record.get("currency") == item.currency
+                and record.get("exchange") == {"SH": "SSE", "SZ": "SZSE"}[item.market]
+                for record in row.get("source_records", [])
+            )
+        ):
+            return replace(
+                item,
+                asset_type="etf",
+                metadata_note="ETF classification verified by official exchange directory; Yahoo equity classification retained in source metadata",
+            )
         official = [
             r
             for r in row.get("source_records", [])
@@ -245,7 +269,7 @@ def run_ingestion(
     guard = guard or NetworkGuard(config.rate_limit, root / "data/ingestion")
     registry_path = config.registry_path(root)
     run_id = utc_timestamp().strftime("%Y%m%dT%H%M%S%fZ")
-    folder = root / "output/research/market_coverage" / run_id
+    folder = run_root("market-coverage", root) / run_id
     checkpoint = root / "data/ingestion" / (run_id + ".json")
     started = time.monotonic()
     result = dict(
@@ -256,6 +280,7 @@ def run_ingestion(
         config_hash=config_hash(config),
         versions=package_versions(),
         results=[],
+        attempted=0,
         stop_reason="complete",
     )
     if maximum_history:
@@ -405,7 +430,7 @@ def run_ingestion(
                         status = report.records[symbol]
                         record.update(status=status["Status"], notes=status["Notes"])
                         saved_maximum = maximum_history and (
-                            report.metadata.get(symbol, {}).get("maximum_history_checked_at") == now.isoformat()
+                            report.metadata.get(symbol, {}).get("maximum_history_requested_as_of") == now.isoformat()
                         )
                         if status["Status"] == "fresh" or saved_maximum:
                             frame = report.frames[symbol]
@@ -418,7 +443,7 @@ def run_ingestion(
                                 error=None,
                             )
                             if saved_maximum:
-                                record["maximum_history_checked_at"] = now.isoformat()
+                                record["maximum_history_checked_at"] = report.metadata[symbol]["maximum_history_checked_at"]
                         else:
                             record.update(
                                 error=status["Notes"] or "Prices not current",

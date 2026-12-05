@@ -11,7 +11,7 @@ from .calendars import utc_timestamp
 from .ingestion import report_config, validate_item
 from .instruments import resolve_watchlist
 from .network import NetworkGuard, DownloadPaused
-from .paths import PROJECT_DIR
+from .paths import PROJECT_DIR, run_root
 from .provider import YahooProvider
 from .universe import select_universe, save_selection
 from .utils import atomic_json, package_versions
@@ -42,7 +42,7 @@ def calibrate(config, *, root=PROJECT_DIR, workload="backfill", provider_factory
         max_requests_per_run=min(config.calibration.max_requests, config.rate_limit.max_requests_per_run),
     )
     guard = NetworkGuard(policy, root / "data/ingestion")
-    folder = root / "output/research/market_coverage" / ("calibration_" + now.strftime("%Y%m%dT%H%M%S%fZ"))
+    folder = run_root("market-coverage", root) / ("calibration_" + now.strftime("%Y%m%dT%H%M%S%fZ"))
     result = {
         "captured_at": now.isoformat(),
         "config": config.snapshot(),
