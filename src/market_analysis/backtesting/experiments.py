@@ -3,9 +3,12 @@ import itertools
 from pathlib import Path
 import tomllib
 
+import pandas as pd
+
 from ..calendars import utc_timestamp
 from ..feature_cache import stable_hash
 from ..paths import project_output
+from ..storage import atomic_csv
 from ..utils import atomic_json
 from .config import day, integer, load_settings
 from .events import run_study
@@ -76,5 +79,19 @@ def grid(path, requested_period, max_runs):
     group = {"experiment": plain(config), "as_of": as_of, "period": requested_period, "runs": results}
     name = safe(config.get("name", path.stem))
     target = ROOT / "experiments" / f"{name}-{stable_hash(group)[:14]}.json"
+    from .cli import compare
+
+    comparison = []
+    for run in compare([row["run"] for row in results]):
+        for row in run["summary"]:
+            comparison.append({"experiment_period": requested_period, "run_id": run["run_id"],
+                               "baseline": run["run_id"] == results[0]["run"],
+                               "scenario_differences": ", ".join(run["scenario_differences"]),
+                               "settings_changed": ", ".join(d["path"] for d in run["configuration_changes"]),
+                               **row, **{f"{metric}_change_pp": change
+                                         for metric, change in run["delta_percentage_points"].items()}})
+    comparison_path = target.with_suffix(".csv")
+    atomic_csv(pd.DataFrame(comparison), comparison_path, index=False)
+    group["comparison"] = comparison_path.name
     atomic_json(target, group)
     return target, results

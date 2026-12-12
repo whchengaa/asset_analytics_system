@@ -19,7 +19,7 @@ from reportlab.pdfgen.canvas import Canvas
 from ..cache import CacheStore
 from ..charts import BACKGROUND, MA_COLOURS, chart_page_plan, format_price, pack_chart_pages, plot_stock, plotting
 from ..engine import MarketReport
-from ..paths import PROJECT_DIR
+from ..paths import run_workflow, workflow_job
 from ..stage2 import Stage2Settings
 from ..screen_history import frozen_us_history, saved_matches, sector_order
 from ..stage2_screen import history_window
@@ -230,7 +230,7 @@ def chart_stage2_screen(folder, destination, config):
     pages = {entry["category"]: entry["page"] for entry in plan if not entry["charts"]}
     if list(pages) != [sector for sector, _ in sectors]:
         raise ValueError("Unexpected sector ordering in chart layout")
-    work = PROJECT_DIR / "tmp/pdfs"
+    work = workflow_job("work", run_workflow(folder, "screens"), folder.resolve().name)
     work.mkdir(parents=True, exist_ok=True)
     destination.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=work, prefix="stage2-") as temporary:

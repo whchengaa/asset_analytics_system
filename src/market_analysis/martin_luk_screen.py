@@ -4,6 +4,7 @@ from argparse import ArgumentParser
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import json
+import math
 from pathlib import Path
 import tomllib
 
@@ -26,6 +27,32 @@ from .valuations import positive_number
 
 DEFAULT_PROFILE = PROJECT_DIR / "config/screens/us_martin_luk.toml"
 EMA_WINDOWS = (9, 21, 50)
+
+LUK_SECTIONS = {
+    "common": ("min_price", "min_median_dollar_volume", "adr_sessions", "min_adr", "preferred_adr",
+               "min_sessions", "trend_sessions", "min_directional_return", "touch_adr"),
+    "long_pullback": ("high_sessions", "low_sessions", "min_drawdown", "max_drawdown",
+                      "max_close_from_support_adr", "avwap_min_age", "avwap_max_age"),
+    "long_breakout": ("base_sessions", "max_base_range", "max_base_range_adr", "max_recent_adr_ratio",
+                      "max_distance_from_pivot_adr", "min_breakout_volume_ratio"),
+    "short_bounce": ("break_window", "min_room_to_low_adr", "max_close_from_resistance_adr",
+                     "min_completed_weeks"),
+    "execution": ("max_stop", "max_stop_as_adr"),
+}
+LUK_COUNTS = {"break_window", "avwap_min_age", "avwap_max_age"}
+
+
+def validate_profile(profile):
+    for key, required in LUK_SECTIONS.items():
+        values = profile.get(key)
+        if not isinstance(values, dict) or set(values) != set(required):
+            raise ValueError(f"Invalid Martin Luk section [{key}]")
+        for name, value in values.items():
+            count = name.endswith(("_sessions", "_weeks")) or name in LUK_COUNTS
+            if (type(value) not in (int, float) or not math.isfinite(value) or value <= 0
+                    or (count and type(value) is not int)):
+                raise ValueError(f"Invalid Martin Luk setting {key}.{name}")
+    return profile
 
 
 def emas(close):
@@ -196,14 +223,18 @@ def _classify(result, listing, item, quote, expected, now, discovery):
             "market_cap_source": "TradingView" if tv_cap else "Yahoo Finance" if yahoo_cap else None}
 
 
-def run_screen(profile, selection, quote_paths, as_of, output, workers):
+def run_screen(profile, selection, quote_paths, as_of, output, workers, *, price_revision_policy=None):
     config = ReportConfig(as_of=as_of, price_basis="provider_close")
     now = utc_timestamp(as_of)
     clock = MarketClock(now, now.tz_localize(None).normalize() - pd.Timedelta(days=540), config.close_delay_minutes)
     expected = clock.latest_completed("US")
     sessions = clock.sessions("US", clock.start, expected)
     clock.completed_weeks("US", "W-FRI")
-    listings, selection_info = listing_snapshot(selection)
+    policy = price_revision_policy or ("verified_by_cutoff" if as_of else "reconstruct")
+    if policy not in {"verified_by_cutoff", "reconstruct"}:
+        raise ValueError("Unknown price revision policy")
+    cutoff = now if policy == "verified_by_cutoff" else None
+    listings, selection_info = listing_snapshot(selection, cutoff=cutoff)
     quotes, captures = _merge_quotes(quote_paths, expected, clock)
     targets = {row["symbol"]: row for row in listings
                if row["market"] == "US" and pattern_asset_type(row["asset_type"]) == "stock"}
@@ -211,7 +242,7 @@ def run_screen(profile, selection, quote_paths, as_of, output, workers):
         raise ValueError("The selection has no US stock listings")
     store = CacheStore(config)
     spy = {"symbol": "SPY", "asset_type": "etf", "source_records": [{"exchange": "P"}]}
-    bench_outcome, benchmark_data = verified_us_history(spy, store, sessions, quotes)
+    bench_outcome, benchmark_data = verified_us_history(spy, store, sessions, quotes, revision_cutoff=cutoff)
     lookback = profile["common"]["trend_sessions"]
     if benchmark_data is None or len(benchmark_data[1]) <= lookback:
         raise ValueError(f"SPY benchmark history is incomplete: {bench_outcome}")
@@ -220,7 +251,7 @@ def run_screen(profile, selection, quote_paths, as_of, output, workers):
     discovery = load_settings()
 
     def scan(listing):
-        row, loaded = verified_us_history(listing, store, sessions, quotes)
+        row, loaded = verified_us_history(listing, store, sessions, quotes, revision_cutoff=cutoff)
         if loaded is None:
             return row
         item, raw, quote = loaded
@@ -252,6 +283,7 @@ def run_screen(profile, selection, quote_paths, as_of, output, workers):
     atomic_csv(results, output / "results.csv", index=False)
     atomic_csv(matches, output / "matches.csv", index=False)
     summary = {"profile": profile, "as_of": now.isoformat(), "session": str(expected.date()),
+               "price_revision_policy": policy,
                "history_start": str(sessions[0].date()), "benchmark": {
                    "symbol": "SPY", "return": spy_change,
                    "close": float(benchmark_raw["Close"].iloc[-1]),
@@ -276,14 +308,16 @@ def main():
     parser.add_argument("--as-of", required=True, help="Timezone-aware cutoff for completed US sessions")
     parser.add_argument("--run-dir", type=Path, required=True)
     parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--price-revision-policy", choices=("verified_by_cutoff", "reconstruct"))
     parser.add_argument("--pdf", type=Path, help="Also publish the sector chart book")
     args = parser.parse_args()
     if args.workers < 1:
         parser.error("--workers must be positive")
     with args.profile.open("rb") as stream:
-        profile = tomllib.load(stream)
+        profile = validate_profile(tomllib.load(stream))
     output = project_output(args.run_dir / "run.json").parent
-    run_screen(profile, args.universe_snapshot, args.supplemental_quotes, args.as_of, output, args.workers)
+    run_screen(profile, args.universe_snapshot, args.supplemental_quotes, args.as_of, output, args.workers,
+               price_revision_policy=args.price_revision_policy)
     if args.pdf:
         from .reports.us_martin_luk_book import build
 

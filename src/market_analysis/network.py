@@ -5,7 +5,8 @@ No URL query, cookie or authentication value is recorded.
 """
 
 from contextlib import contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, replace
+from datetime import datetime, timezone
 import json
 import random
 import threading
@@ -14,7 +15,7 @@ from urllib.parse import urljoin, urlsplit
 from email.utils import parsedate_to_datetime
 
 from filelock import FileLock, Timeout
-from .paths import PROJECT_DIR
+from .paths import PROJECT_DIR, workflow_root
 from .utils import atomic_json
 from .universe_config import RateLimit
 
@@ -29,6 +30,51 @@ class RequestBudgetExceeded(DownloadPaused):
 
 class YahooRedirectLimitExceeded(DownloadPaused):
     """A single request exhausted the allowed redirect chain."""
+
+
+class YahooPacingTrial:
+    """Share a rate-limit fallback across the phases of selected refresh runs."""
+
+    @classmethod
+    def for_run(cls, run_id):
+        path = workflow_root("work", "yf-pacing") / "trial.json"
+        if not path.is_file():
+            return None
+        state = json.loads(path.read_bytes())
+        return cls(path, state) if run_id in state["run_ids"] else None
+
+    def __init__(self, path, state):
+        self.path = path
+        self.state = state
+        self.settings = state[state["active"]]
+
+    @property
+    def workers(self):
+        return self.settings["workers"]
+
+    @property
+    def multiplier(self):
+        return 2 if self.state["active"] == "trial" else 1
+
+    def policy(self, policy):
+        return replace(policy,
+                       min_request_interval_seconds=self.settings["min_request_interval_seconds"],
+                       request_jitter_seconds=self.settings["request_jitter_seconds"])
+
+    def apply(self, guard):
+        guard.policy = self.policy(guard.policy)
+        observe = guard.observe
+
+        def observe_trial(started, status=None, retry_after=None):
+            with guard.mutex:
+                observe(started, status, retry_after)
+                if status == 429 and self.state["active"] == "trial":
+                    self.state.update(active="fallback", http_status=status,
+                                      fallen_back_at=datetime.now(timezone.utc).isoformat(),
+                                      cooldown_until=guard.state().get("cooldown_until"))
+                    atomic_json(self.path, self.state)
+
+        guard.observe = observe_trial
 
 
 class NetworkGuard:

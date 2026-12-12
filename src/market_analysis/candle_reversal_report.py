@@ -9,7 +9,7 @@ from xml.sax.saxutils import escape, quoteattr
 
 from .candle_reversal import UNCLASSIFIED
 from .level_chart_report import _verified_rows
-from .paths import PROJECT_DIR, project_output
+from .paths import project_output, run_workflow, workflow_job
 from .storage import copy_artifact
 
 MARKET_NAMES = {"US": "United States", "HK": "Hong Kong"}
@@ -67,7 +67,7 @@ def report_candle_reversals(run_dir, destination, *, week=None):
         raise ValueError("The candle report output must be a PDF")
     if destination.exists():
         raise FileExistsError(f"Report already exists: {destination}")
-    previews = PROJECT_DIR / "tmp/pdfs"
+    previews = workflow_job("work", run_workflow(run_dir, "screens"), run_dir.resolve().name)
     previews.mkdir(parents=True, exist_ok=True)
     fonts = Path(get_data_path()) / "fonts/ttf"
     pdfmetrics.registerFont(TTFont("CandleSans", fonts / "DejaVuSans.ttf"))

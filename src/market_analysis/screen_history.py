@@ -33,12 +33,17 @@ TV_SECTORS = {
 UNKNOWN = "Unclassified"
 
 
-def listing_snapshot(path):
+def listing_snapshot(path, *, cutoff=None):
     payload = json.loads(path.read_bytes())
     rows = payload["selection"]
     symbols = {row["symbol"] for row in rows if row["market"] == "US" and pattern_asset_type(row["asset_type"]) == "stock"}
     excluded = Counter(row.get("directory_kind") for row in payload["unresolved_listings"] if row["symbol"] not in symbols)
-    return rows, {"file": str(path.resolve()), "sha256": sha256(path), "sources": payload["sources"],
+    sources = payload["sources"]
+    if cutoff is not None and (not sources or any(
+        not source.get("captured_at") or utc_timestamp(source["captured_at"]) > cutoff for source in sources
+    )):
+        raise ValueError("Listing snapshot sources must be dated at or before the screen cutoff")
+    return rows, {"file": str(path.resolve()), "sha256": sha256(path), "sources": sources,
                   "excluded_directory_records": dict(excluded)}
 
 
@@ -238,7 +243,8 @@ def frozen_us_history(row, store, sessions):
     return item, raw
 
 
-def verified_us_history(listing, store, sessions, quotes, *, identity_reason="unverified_identity"):
+def verified_us_history(listing, store, sessions, quotes, *, identity_reason="unverified_identity",
+                        revision_cutoff=None):
     symbol = listing["symbol"]
     outcome = {"symbol": symbol, "name": listing.get("name") or symbol, "result": "unresolved"}
     try:
@@ -250,6 +256,11 @@ def verified_us_history(listing, store, sessions, quotes, *, identity_reason="un
         ):
             return {**outcome, "reason": identity_reason}, None
         raw, metadata = store.load(item)
+        observed = metadata.get("observed_at")
+        if revision_cutoff is not None and (not observed or utc_timestamp(observed) > revision_cutoff):
+            reason = "price_revision_after_cutoff" if observed else "price_revision_time_unknown"
+            return {**outcome, "reason": reason, "source_observed_at": observed,
+                    "source_sha256": metadata.get("sha256")}, None
         raw, _ = repair_split_prices(raw.loc[raw.index.isin(sessions)])
         if raw.empty:
             return {**outcome, "reason": "missing_prices"}, None

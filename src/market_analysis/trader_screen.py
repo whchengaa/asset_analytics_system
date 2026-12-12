@@ -1,7 +1,7 @@
 """Run three cache-only US stock breakout profiles on the same session."""
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, fields, replace
+from dataclasses import dataclass, replace
 import json
 import math
 from pathlib import Path
@@ -47,14 +47,16 @@ class TraderSettings:
 
     @classmethod
     def from_config(cls, values):
-        names = {f.name for f in fields(cls)}
-        if (not isinstance(values, dict) or values.get("method") not in ("brandt", "oneil", "ryan")
-                or values.keys() - names):
+        if (not isinstance(values, dict) or not isinstance(values.get("method"), str)
+                or values["method"] not in TRADER_FIELDS):
             raise ValueError("Use a known trader method (brandt, oneil, ryan) and supported settings")
+        names = TRADER_FIELDS[values["method"]]
+        if extra := values.keys() - names - {"method"}:
+            raise ValueError(f"Unsupported trader settings for {values['method']}: {', '.join(sorted(extra))}")
         settings = cls(**values)
         ranks = {"min_rs_rank", "min_eps_rank", "max_industry_rank"}
         positive = {"min_price", "min_reward_risk", "min_volume_ratio"}
-        for name in names - {"method"}:
+        for name in sorted(names):
             value = getattr(settings, name)
             if name in ranks:
                 valid = type(value) is int and 1 <= value <= 99
@@ -67,9 +69,17 @@ class TraderSettings:
         return settings
 
 
+GROWTH_FIELDS = {"min_price", "near_entry", "max_extension", "min_volume_ratio", "min_rs_rank",
+                 "max_industry_rank", "initial_stop_fraction"}
+TRADER_FIELDS = {
+    "brandt": {"max_base_depth", "near_entry", "min_reward_risk", "risk_fraction"},
+    "oneil": GROWTH_FIELDS | {"min_growth", "min_roe"},
+    "ryan": GROWTH_FIELDS | {"min_eps_rank", "max_tightness", "max_dry_volume"},
+}
 GROWTH_MIN_BARS = {"oneil": 168, "ryan": 254}
 PREFERENCE = {"confirmed_breakout": 5, "trigger_touched": 5, "price_only": 4,
               "intraday_only": 3, "setup": 2, "extended": 1}
+OUTCOME_ORDER = {"passed": 2, "review": 1, "failed": 0}
 MARKET_PROXIES = ("SPY", "QQQ")
 
 
@@ -77,11 +87,12 @@ def _percentile(values):
     return values.rank(method="average", pct=True).mul(100).apply(np.ceil).clip(1, 99)
 
 
-def _market_evidence(store, sessions):
+def _market_evidence(store, sessions, revision_cutoff=None):
     quotes = {}
     for symbol in MARKET_PROXIES:
-        saved, history = verified_us_history({"symbol": symbol, "asset_type": "etf"}, store, sessions, {})
-        evidence = {key: saved.get(key) for key in ("session", "source_sha256", "reason")}
+        saved, history = verified_us_history({"symbol": symbol, "asset_type": "etf"}, store, sessions, {},
+                                            revision_cutoff=revision_cutoff)
+        evidence = {key: saved.get(key) for key in ("session", "source_sha256", "source_observed_at", "reason")}
         if history is not None and len(history[1]) >= 70:
             close = history[1].Close
             average = close.rolling(50).mean()
@@ -139,7 +150,13 @@ def _rankings(records, facts):
             records[symbol]["eps_proxy"] = float(value)
 
 
-def run_trader_screens(screens, rows, config, *, workers=2, symbol=None):
+def formation_order(hit):
+    return (OUTCOME_ORDER[hit["result"]], PREFERENCE[hit["stage"]], hit.get("anchor_date", ""),
+            hit.get("reward_risk", 0), hit.get("pattern", ""))
+
+
+def run_trader_screens(screens, rows, config, *, workers=2, symbol=None, listing=None,
+                       price_revision_policy="reconstruct"):
     config = replace(config, price_basis="provider_close", data_mode="cache_only")
     stock = {row["symbol"]: row for row in rows if row.get("market") == "US"
              and pattern_asset_type(row.get("asset_type")) == "stock"}
@@ -148,6 +165,11 @@ def run_trader_screens(screens, rows, config, *, workers=2, symbol=None):
     if symbol is not None and symbol not in stock:
         raise ValueError(f"{symbol} is outside the saved US stock universe")
     clock = MarketClock(utc_timestamp(config.as_of), "2000-01-01", config.close_delay_minutes)
+    if price_revision_policy not in {"reconstruct", "verified_by_cutoff"}:
+        raise ValueError("Unknown price revision policy")
+    revision_cutoff = clock.now if price_revision_policy == "verified_by_cutoff" else None
+    if revision_cutoff is not None and listing is None:
+        raise ValueError("Strict trader screening requires a dated listing snapshot")
     expected = clock.latest_completed("US")
     sessions = clock.sessions("US", expected-pd.Timedelta(weeks=105), expected)
     weeks = clock.completed_weeks("US", "W-FRI", sessions[0])
@@ -159,7 +181,8 @@ def run_trader_screens(screens, rows, config, *, workers=2, symbol=None):
     discovery = load_settings() if need_growth else None
 
     def evaluate(row):
-        context, history = verified_us_history(row, store, sessions, {}, identity_reason="unverified_stock_identity")
+        context, history = verified_us_history(row, store, sessions, {}, identity_reason="unverified_stock_identity",
+                                               revision_cutoff=revision_cutoff)
         signals = {}
         if history is None:
             return context, signals
@@ -188,7 +211,8 @@ def run_trader_screens(screens, rows, config, *, workers=2, symbol=None):
             if index % 1000 == 0:
                 print(f"Read {index:,}/{len(stock):,} stocks", flush=True)
 
-    market, proxies = _market_evidence(store, sessions) if any(s.trader.method == "oneil" for s in screens) else (None, {})
+    market, proxies = (_market_evidence(store, sessions, revision_cutoff)
+                       if any(s.trader.method == "oneil" for s in screens) else (None, {}))
     facts, commits = (statement_inputs(config.cache_dir, list(records), clock.now) if need_growth else (None, []))
     if need_growth:
         _rankings(records, facts)
@@ -198,7 +222,7 @@ def run_trader_screens(screens, rows, config, *, workers=2, symbol=None):
     parent.mkdir(parents=True, exist_ok=True)
     for screen in screens:
         settings = screen.trader
-        results, matches = [], []
+        results, matches, formations = [], [], []
         for ticker in records if symbol is None else (symbol,):
             context = records[ticker]
             candidates = found[ticker].get(screen.name)
@@ -209,12 +233,13 @@ def run_trader_screens(screens, rows, config, *, workers=2, symbol=None):
                 ranked = [{**hit, "result": "passed", "reason": hit["stage"]} for hit in candidates]
             else:
                 ranked = [_evaluate_growth(hit, context, settings, market) for hit in candidates]
-            ranked.sort(key=lambda h: (PREFERENCE[h["stage"]], h["result"] == "passed",
-                                       h.get("anchor_date", ""), h.get("reward_risk", 0)), reverse=True)
+            ranked.sort(key=formation_order, reverse=True)
             # Keep the best setup per direction. The universe results use the best row overall.
             sides = {}
             for hit in ranked:
-                sides.setdefault(hit["side"], {**context, **hit})
+                formation = {**context, **hit, "representative": hit["side"] not in sides}
+                formations.append(formation)
+                sides.setdefault(hit["side"], formation)
             matches.extend(sides.values())
             results.append(next(iter(sides.values()), {**context, "result": "failed", "reason": "no_eligible_pattern"}))
 
@@ -226,7 +251,14 @@ def run_trader_screens(screens, rows, config, *, workers=2, symbol=None):
                   for state in ("passed", "review", "failed")}
         summary = {
             "schema": 1, "screen": screen.raw, "as_of": clock.now.isoformat(), "expected_date": str(expected.date()),
-            "price_basis": config.price_basis, "universe": len(stock),
+            "price_basis": config.price_basis, "price_revision_policy": price_revision_policy,
+            "listing_snapshot": listing, "universe_basis": "saved_listing_snapshot" if listing else "current_registry",
+            "universe": len(stock),
+            "price_revision_coverage": dict(Counter(
+                "unknown" if not (observed := record.get("source_observed_at")) else
+                "observed_by_cutoff" if utc_timestamp(observed) <= clock.now else "observed_after_cutoff"
+                for record in records.values()
+            )),
             "outcomes": dict(Counter(r["result"] for r in results)), "match_stages": stages,
             "reasons": dict(Counter(r["reason"] for r in results)),
             "rank_coverage": {n: sum(n in r for r in records.values())
@@ -245,6 +277,9 @@ def run_trader_screens(screens, rows, config, *, workers=2, symbol=None):
                     columns=("symbol", "name", "session", "result", "reason", "stage", "side", "entry")
                 ),
                 "universe.csv": pd.DataFrame(stock.values()),
+                "formations.csv": pd.DataFrame(formations) if formations else pd.DataFrame(
+                    columns=("symbol", "session", "pattern", "stage", "side", "result", "representative")
+                ),
             }
             for name, data in paths.items():
                 atomic_csv(data, staging/name, index=False)

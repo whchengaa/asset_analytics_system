@@ -58,17 +58,26 @@ GATES = {
 PINK, MINT, BLUE = "#efa6b5", "#7addbb", "#83c9f5"
 
 
+def _screen_runs(location):
+    manifest = location / "run.json"
+    data = json.loads(manifest.read_text())
+    if "screen_runs" not in data:
+        session, profile = data["expected_date"], data["screen"]["name"]
+        return [session], {f"{session}/{profile}": (location, sha256(manifest))}
+    return data["dates"], {key: (run_root("screens") / saved["run"], saved["manifest_sha256"])
+                           for key, saved in data["screen_runs"].items()}
+
+
 def _inputs(batch, profile, config):
-    data = json.loads((batch / "run.json").read_text())
+    dates, runs = _screen_runs(batch)
     discovery = load_settings()
     rows, manifests = [], {}
-    for key, saved in data["screen_runs"].items():
+    for key, (folder, digest) in runs.items():
         session, name = key.split("/")
         if name != profile:
             continue
-        folder = run_root("screens") / saved["run"]
         manifest = folder / "run.json"
-        if sha256(manifest) != saved["manifest_sha256"]:
+        if sha256(manifest) != digest:
             raise ValueError(f"The saved screen manifest has changed for {key}")
         summary = json.loads(manifest.read_text())
         if summary["screen"]["name"] != profile or session != summary["expected_date"]:
@@ -95,7 +104,7 @@ def _inputs(batch, profile, config):
                 sector = "Unclassified"
             row.update(sector=sector, cutoff=now, member_digest=member["classification_sha256"])
             rows.append((row, item, bars))
-    if not rows or set(manifests) != set(data["dates"]):
+    if set(manifests) != set(dates):
         raise ValueError(f"Incomplete chart inputs for {profile}")
     sectors = Counter(row["sector"] for row, _, _ in rows)
     rows.sort(key=lambda r: (-sectors[r[0]["sector"]], r[0]["sector"] == "Unclassified", r[0]["sector"],
@@ -106,11 +115,13 @@ def _inputs(batch, profile, config):
 
 def _benchmark(batch, config):
     """Read the SPY price object pinned by the O'Neil screen once for both chart books."""
-    data = json.loads((batch / "run.json").read_text())
-    key = f"{max(data['dates'])}/{TRADERS['oneil'][1]}"
-    saved = data["screen_runs"][key]
-    manifest = run_root("screens") / saved["run"] / "run.json"
-    if sha256(manifest) != saved["manifest_sha256"]:
+    dates, runs = _screen_runs(batch)
+    key = f"{max(dates)}/{TRADERS['oneil'][1]}"
+    if key not in runs:
+        return pd.Series(dtype=float)
+    folder, digest = runs[key]
+    manifest = folder / "run.json"
+    if sha256(manifest) != digest:
         raise ValueError("The benchmark's screen manifest has changed")
     record = json.loads(manifest.read_text())["market_proxy_inputs"]["SPY"]
     store = CacheStore(config)
@@ -246,7 +257,7 @@ def _front_matter(path, method, records, manifests, sectors, page_numbers, bench
     y = SIZE[1] - 74
     _text(doc, LEFT, y, "U.S. EQUITIES  /  CACHED BREAKOUT SCREEN", 13, GOLD, bold=True)
     _text(doc, LEFT, y-70, f"{name} · Chart book", 49, bold=True)
-    _text(doc, LEFT, y-112, "November 27 and 30, 2026 closes   |   U.S. exchange dates", 19, MUTED)
+    _text(doc, LEFT, y-112, " · ".join(sorted(manifests)) + "   |   U.S. exchange dates", 19, MUTED)
     symbols = len({row["symbol"] for row, _, _ in records})
     _text(doc, LEFT, y-174, f"{len(records)} charts across {symbols} tickers", 28, GOLD, bold=True)
     if method == "brandt":
@@ -266,7 +277,7 @@ def _front_matter(path, method, records, manifests, sectors, page_numbers, bench
         for x, value in ((LEFT, str(rank)), (LEFT+55, sector), (RIGHT-87, str(n)), (RIGHT-31, str(page_numbers[sector]))):
             _text(doc, x, y, value, 13)
     notes = (
-        "Each chart shows one saved screen observation. A ticker can appear on both exchange dates.",
+        "Each chart shows one saved screen observation for a ticker and exchange date.",
         "Blue shading marks the base interval. A diamond marks a trigger touch or the session close of a rejected breakout.",
         "Open a sector by clicking its row or use the ticker bookmarks. Indicator settings and coverage appear at the end.",
     )
@@ -345,6 +356,15 @@ def chart_trader_book(batch, method, destination, config):
     MA_COLOURS.update({8: "#efa6c3", 18: "#83c9f5"})
     records, manifests = _inputs(batch, TRADERS[method][1], config)
     benchmark = _benchmark(batch, config) if method != "brandt" else pd.Series(dtype=float)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if not records:
+        doc = Canvas(str(destination), pagesize=SIZE)
+        _background(doc)
+        _text(doc, LEFT, SIZE[1] - 94, TRADERS[method][0], 34, bold=True)
+        _text(doc, LEFT, SIZE[1] - 142, " · ".join(sorted(manifests)), 16, MUTED)
+        _text(doc, LEFT, SIZE[1] - 192, "No saved chart observations for these sessions.", 18)
+        doc.save()
+        return {"output": str(destination), "charts": 0, "pages": 1}
     # The packing helper indexes pages by symbol. Include the exchange date and side
     # in this key to keep repeated observations on their own vector pages.
     charts = [(replace(item, symbol=f"{row['symbol']}/{row['session']}/{row['side']}", category=row["sector"]), "daily")
@@ -355,6 +375,7 @@ def chart_trader_book(batch, method, destination, config):
     if list(pages) != [sector for sector, _ in sectors]:
         raise ValueError("Sector index and chart plan disagree")
     parent = workflow_root("work", "trader-chart-books")
+    parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=parent, prefix=method + "-") as temporary:
         temporary = Path(temporary)
         front = temporary / "front.pdf"
@@ -392,7 +413,7 @@ def chart_trader_book(batch, method, destination, config):
         output.add_page(front_reader.pages[-1])
         output.add_outline_item("Indicators and coverage", len(output.pages) - 1)
         output.add_metadata({"/Title": f"{TRADERS[method][0]} · US stock chart book",
-                             "/Subject": "November 27 and 30, 2026 · Frozen stock screen observations"})
+                             "/Subject": " · ".join(sorted(manifests)) + " · Frozen stock screen observations"})
         output.compress_identical_objects()
         finished = temporary / "finished.pdf"
         output.write(finished)

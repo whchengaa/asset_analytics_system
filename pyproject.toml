@@ -30,7 +30,7 @@ source-ingestion = "source_ingestion.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-market_analysis = ["chart_web/*", "chart_web/vendor/*"]
+market_analysis = ["chart_web/*", "chart_web/vendor/*", "backtesting/native/*.cpp"]
 source_ingestion = ["browser/*.mjs", "native/*.swift"]
 
 [tool.ruff]

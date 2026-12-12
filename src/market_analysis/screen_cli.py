@@ -15,7 +15,7 @@ from .ingestion import cached_instrument
 from .level_screen import load_level_watchlist, run_level_screen
 from .market_caps import market_cap_frame
 from .metrics import BASE_METRICS, FUNDAMENTAL_METRICS, MARKET_CAP_USD, METRIC_VERSION, metric_definition
-from .paths import CONFIG_DIR, PROJECT_DIR, project_output, run_root, workflow_root
+from .paths import CONFIG_DIR, PROJECT_DIR, output_reference, project_output, run_root, run_workflow, workflow_job
 from .screen_rules import load_screen, screen_results
 from .storage import atomic_csv
 from .utils import atomic_json
@@ -53,10 +53,14 @@ def add_commands(commands):
             selection.add_argument("--watchlist", type=Path, help="Ticker list for a price-history screen")
             parser.add_argument("--setup-sessions", type=int, help="Override the [candle_reversal] setup window")
             parser.add_argument("--charts", type=int, default=0, help="Chart the first N [levels] matches")
-            parser.add_argument("--run-dir", type=Path, help="Saved [levels] or [patterns] screen run")
+            parser.add_argument("--run-dir", type=Path, help="Saved screen run or trader batch")
             parser.add_argument("--output", type=Path, help="Landscape PDF path for screen chart")
-            parser.add_argument("--universe-snapshot", type=Path, help="Saved listing selection for a [stage2] screen")
-            parser.add_argument("--supplemental-quotes", type=Path, help="Dated TradingView supplement for a [stage2] screen")
+            parser.add_argument("--universe-snapshot", type=Path, help="Dated listing selection for a trader or Stage 2 screen")
+            parser.add_argument("--supplemental-quotes", type=Path, help="Dated TradingView supplement for Luk or Stage 2")
+            parser.add_argument("--price-revision-policy", choices=("verified_by_cutoff", "reconstruct"),
+                                help="Historical trader runs default to verified_by_cutoff")
+            parser.add_argument("--trader-method", choices=("brandt", "oneil", "ryan"),
+                                help="Method to chart from a saved trader batch")
             parser.add_argument("--rs-ratings", type=Path,
                                 help="Official IBD ratings CSV with symbol, session and rs_rating for a [stage2] screen")
     parser = commands.add_parser("research", help="Run a watchlist report or a universe screening workflow")
@@ -65,6 +69,8 @@ def add_commands(commands):
     parser.add_argument("--download", action="store_true", help="Run the corresponding price update explicitly")
     parser.add_argument("--as-of", help="Timezone-aware cutoff for cached data")
     parser.add_argument("--screen", action="append", default=[], help="Run a saved screen after building metrics")
+    parser.add_argument("--universe-snapshot", type=Path, help="Dated listing selection for trader screens")
+    parser.add_argument("--price-revision-policy", choices=("verified_by_cutoff", "reconstruct"))
 
 
 def _project_path(value):
@@ -211,7 +217,20 @@ def _export(screen, frame, manifest, allow_stale, config, *, symbol=None):
 def _render_book(args, manifest, destination, config):
     from .level_chart_report import chart_saved_level_screen
 
-    if "candle_reversal" in manifest.get("screen", {}):
+    saved = manifest.get("screen", {})
+    if "trader" in saved or "screen_runs" in manifest:
+        from .reports.trader_chart_book import chart_trader_book
+
+        method = saved.get("trader", {}).get("method") or args.trader_method
+        if not method:
+            raise ValueError("--trader-method is required when charting a trader batch")
+        result = chart_trader_book(args.run_dir, method, destination, config)
+    elif isinstance(manifest.get("profile"), dict) and "long_pullback" in manifest["profile"]:
+        from .reports.us_martin_luk_book import build
+
+        build(args.run_dir, destination)
+        result = {"charts": manifest.get("outcomes", {}).get("passed", 0)}
+    elif "candle_reversal" in saved:
         from .candle_reversal_report import report_candle_reversals
 
         result = report_candle_reversals(args.run_dir, destination)
@@ -223,24 +242,46 @@ def _render_book(args, manifest, destination, config):
         from .reports.us_stage2_book import chart_stage2_screen
 
         result = chart_stage2_screen(args.run_dir, destination, config)
-    else:
+    elif "settings" in manifest:
         result = chart_saved_level_screen(args.run_dir, destination, config)
-    return result
+    else:
+        raise ValueError("This screen run has no compatible chart renderer")
+    return {"pdf": str(destination), **result}
+
+
+def _trader_inputs(args, profile, config):
+    from .screen_history import listing_snapshot
+
+    policy = args.price_revision_policy or ("verified_by_cutoff" if args.as_of else "reconstruct")
+    if args.universe_snapshot:
+        cutoff = utc_timestamp(config.as_of) if policy == "verified_by_cutoff" else None
+        rows, listing = listing_snapshot(args.universe_snapshot, cutoff=cutoff)
+    else:
+        if policy == "verified_by_cutoff":
+            raise ValueError("Supply --universe-snapshot for strict screening, or select --price-revision-policy reconstruct")
+        rows, listing = _profile_selection(profile), None
+    return rows, listing, policy
 
 
 def _managed_book(args, manifest, run_id, config):
     from filelock import FileLock
+    from pypdf import PdfReader
     from uuid import uuid4
     from .assets import sha256
-    from .publications import publish_file
+    from .publications import publish_file, slug
 
-    work = workflow_root("work", "screen-charts", PROJECT_DIR) / run_id
+    run_path = output_reference(args.run_dir.resolve(), "runs", PROJECT_DIR)
+    workflow = run_workflow(args.run_dir, "screen-charts", PROJECT_DIR)
+    work = workflow_job("work", workflow, run_id, PROJECT_DIR) / "chart-book"
     work.mkdir(parents=True, exist_ok=True)
     with FileLock(str(work / ".render.lock")):
         receipt = work / "rendered.json"
+        legacy = workflow_job("work", "screen-charts", run_id, PROJECT_DIR) / "rendered.json"
         source_hash = sha256(args.run_dir / "run.json")
-        saved = json.loads(receipt.read_bytes()) if receipt.is_file() else {}
-        if saved.get("source_sha256") == source_hash:
+        variant = getattr(args, "trader_method", None)
+        previous = receipt if receipt.is_file() else legacy
+        saved = json.loads(previous.read_bytes()) if previous.is_file() else {}
+        if saved.get("source_sha256") == source_hash and saved.get("trader_method") == variant:
             for member, expected in manifest.get("output_sha256", {}).items():
                 name = Path(member)
                 if name.is_absolute() or ".." in name.parts or sha256(args.run_dir / name) != expected:
@@ -251,8 +292,9 @@ def _managed_book(args, manifest, run_id, config):
         else:
             dest = work / (uuid4().hex + ".pdf")
             result = _render_book(args, manifest, dest, config)
-            atomic_json(receipt, dict(result=result, source_sha256=source_hash, pdf_sha256=sha256(dest)))
-        session = manifest.get("expected_date") or manifest.get("session")
+            atomic_json(receipt, dict(result=result, source_sha256=source_hash, pdf_sha256=sha256(dest),
+                                     trader_method=variant))
+        session = manifest.get("expected_date") or manifest.get("session") or max(manifest.get("dates", []), default=None)
         date_rule = "declared exchange session"
         if not isinstance(session, str):
             matches = pd.read_csv(args.run_dir / "matches.csv")
@@ -264,10 +306,23 @@ def _managed_book(args, manifest, run_id, config):
                     raise ValueError("This run lacks a dated session or cutoff. Use --output for a standalone book.")
                 session = utc_timestamp(manifest["as_of"]).tz_convert("Asia/Hong_Kong").date().isoformat()
                 date_rule = "multi-market edition at the Hong Kong decision cutoff"
-        name = manifest.get("screen", {}).get("name") or run_id
+        method_profile = manifest.get("profile")
+        profile_name = method_profile.get("name") if isinstance(method_profile, dict) else None
+        name = manifest.get("screen", {}).get("name") or profile_name or run_id
+        pdf_hash = sha256(result["pdf"])
+        name_parts = ["chart-book", pdf_hash, source_hash]
+        if variant:
+            name_parts.append(slug(variant))
+        check = workflow_job("checks", workflow, run_id, PROJECT_DIR) / ("_".join(name_parts) + ".json")
+        check.parent.mkdir(parents=True, exist_ok=True)
+        atomic_json(check, dict(run_id=run_id, edition=session, trader_method=variant,
+                                manifest_sha256=source_hash, pdf_sha256=pdf_hash,
+                                pages=len(PdfReader(result["pdf"]).pages)))
         result["published_pdf"] = str(publish_file(result["pdf"], family="screens", title=name,
-                            edition=session, run_id=run_id, revise=True, root=PROJECT_DIR,
-                            provenance={"date_rule": date_rule, "manifest_sha256": source_hash}))
+                            edition=session, run_id=run_id, view=variant or "", revise=True, root=PROJECT_DIR,
+                            provenance={"date_rule": date_rule, "manifest_sha256": source_hash,
+                                        "run_path": run_path,
+                                        "checks_path": check.relative_to(PROJECT_DIR).as_posix()}))
         return result
 
 
@@ -306,8 +361,13 @@ def run(args):
         if args.run_dir is not None or args.output is not None:
             raise ValueError("--run-dir and --output require screen chart")
         screen = load_screen(_screen_path(args.name))
-        if any(stage2_inputs) and (screen.stage2 is None or args.action == "validate"):
-            raise ValueError("Stage 2 input files require 'screen run' or 'screen explain' with a [stage2] screen")
+        if (args.universe_snapshot and not (screen.stage2 or screen.trader or screen.martin_luk)
+                or args.rs_ratings and screen.stage2 is None
+                or args.supplemental_quotes and not (screen.stage2 or screen.martin_luk)
+                or any(stage2_inputs) and args.action == "validate"):
+            raise ValueError("The supplied input files are incompatible with this screen or action")
+        if screen.martin_luk and args.action == "explain":
+            raise ValueError("Run the Martin Luk screen and inspect its saved results.csv for a ticker")
         if args.setup_sessions is not None:
             if screen.candle_reversal is None:
                 raise ValueError("--setup-sessions requires a [candle_reversal] screen")
@@ -325,7 +385,12 @@ def run(args):
             if screen.stage2 is not None:
                 details["stage2"] = asdict(screen.stage2)
             if screen.trader is not None:
-                details["trader"] = asdict(screen.trader)
+                from .trader_screen import TRADER_FIELDS
+
+                fields = TRADER_FIELDS[screen.trader.method] | {"method"}
+                details["trader"] = {key: value for key, value in asdict(screen.trader).items() if key in fields}
+            if screen.martin_luk is not None:
+                details["martin_luk"] = screen.martin_luk
             print(json.dumps(details, indent=2))
             return 0
         if args.action == "explain" and not args.symbol:
@@ -343,12 +408,26 @@ def run(args):
     config = load_config(
         _project_path(profile["report_config"]), data_mode="cache_only", as_of=args.as_of,
     )
+    if args.command == "screen" and screen.martin_luk is not None:
+        from uuid import uuid4
+        from .martin_luk_screen import run_screen
+
+        if not args.universe_snapshot:
+            raise ValueError("--universe-snapshot is required for the Martin Luk profile")
+        folder = run_root("screens") / f"{utc_timestamp():%Y%m%dT%H%M%SZ}_{screen.name}_{uuid4().hex[:8]}"
+        quotes = [args.supplemental_quotes] if args.supplemental_quotes else []
+        run_screen(screen.martin_luk, args.universe_snapshot, quotes, args.as_of, folder,
+                   profile.get("metric_workers", 2), price_revision_policy=args.price_revision_policy)
+        print(folder)
+        return 0
     if args.command == "screen" and screen.trader is not None:
         from .trader_screen import run_trader_screens
 
         if args.allow_stale:
             raise ValueError("Trader screens compare stocks as of one completed session")
-        run_trader_screens([screen], _profile_selection(profile), config, workers=profile.get("metric_workers", 2),
+        rows, listing, policy = _trader_inputs(args, profile, config)
+        run_trader_screens([screen], rows, config, workers=profile.get("metric_workers", 2),
+                           listing=listing, price_revision_policy=policy,
                            symbol=args.symbol.strip().upper() if args.action == "explain" else None)
         return 0
     if args.command == "screen" and screen.stage2 is not None:
@@ -429,6 +508,8 @@ def run(args):
         return main(command)
     screens = [load_screen(_screen_path(name))
                for name in (args.screen or profile.get("active_screens", []))]
+    if any(screen.martin_luk for screen in screens):
+        raise ValueError("Use 'screen run --name us_martin_luk --universe-snapshot ...' for the Martin Luk profile")
     if args.as_of and any(MARKET_CAP_USD in screen.metrics for screen in screens):
         raise ValueError("Historical screens require point-in-time market caps; this metric is current only.")
     download_result = None
@@ -449,7 +530,9 @@ def run(args):
     if trader_screens:
         from .trader_screen import run_trader_screens
 
-        run_trader_screens(trader_screens, _profile_selection(profile), config, workers=profile.get("metric_workers", 2))
+        rows, listing, policy = _trader_inputs(args, profile, config)
+        run_trader_screens(trader_screens, rows, config, workers=profile.get("metric_workers", 2),
+                           listing=listing, price_revision_policy=policy)
     for screen in (screen for screen in screens if screen.trader is None):
         if screen.levels is not None:
             run_level_screen(screen, _profile_selection(profile, load_level_watchlist), config,

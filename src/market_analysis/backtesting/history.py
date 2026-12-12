@@ -231,16 +231,35 @@ def screens(dataset, settings):
             archive = project_output(run_root("backtests") / archive.relative_to(legacy_backtests))
         data = pd.read_csv(archive, dtype={"symbol": "string"})
         data["available_at"] = data["available_at"].map(utc_timestamp)
-        data["symbol"] = data["symbol"].map(symbol)
+        # A blank symbol row is a complete, empty publication. Optional priority
+        # is zero-based and belongs to the publishing screen.
+        data["symbol"] = data["symbol"].map(lambda value: symbol(value) if pd.notna(value) and value.strip() else None)
         if data.duplicated(["available_at", "symbol"]).any():
             raise ValueError("Duplicate ticker in an archived filter snapshot")
-        data = data.loc[data.available_at.le(dataset.now)].sort_values(["available_at", "symbol"])
-        raw["archived_screen_rows"] = [
-            {"available_at": row.available_at.isoformat(), "symbol": row.symbol}
-            for row in data.itertuples(index=False)
-        ]
-        groups = {stamp: {t: pos for pos, t in enumerate(group.symbol)}
-                  for stamp, group in data.groupby("available_at", sort=True)}
+        data = data.loc[data.available_at.le(dataset.now)]
+        groups = {}
+        saved = []
+        for stamp, group in data.groupby("available_at", sort=True):
+            if group.symbol.isna().any():
+                if len(group) != 1 or ("priority" in group and group.priority.notna().any()):
+                    raise ValueError("An empty screen snapshot cannot contain members or a priority")
+                groups[stamp] = {}
+                saved.append({"available_at": stamp.isoformat(), "symbol": None})
+                continue
+            if "priority" in group:
+                ranks = pd.to_numeric(group.priority, errors="raise")
+                if ranks.isna().any() or sorted(ranks.tolist()) != list(range(len(group))):
+                    raise ValueError("Screen priorities must be unique and contiguous from zero")
+                pairs = sorted(zip(group.symbol, map(int, ranks)), key=lambda pair: pair[1])
+            else:
+                pairs = list((ticker, rank) for rank, ticker in enumerate(sorted(group.symbol)))
+            groups[stamp] = dict(pairs)
+            for ticker, rank in pairs:
+                row = {"available_at": stamp.isoformat(), "symbol": ticker}
+                if "priority" in group:
+                    row["priority"] = rank
+                saved.append(row)
+        raw["archived_screen_rows"] = saved
         times = pd.DatetimeIndex(groups)
         for ticker, h in histories.items():
             for date, stamp in h.schedule.loc[:settings.end, "available"].loc[lambda s: s <= dataset.now].items():
@@ -305,7 +324,7 @@ def qualification(dataset, settings, selected, ticker):
         date = pd.Series(index, index=index).where(rank.notna())
         lag = settings.raw["screen_lag"]
         limit = settings.raw["screen_valid_sessions"] - 1
-        if limit:
+        if limit and "screen_archive" not in settings.raw:
             rank, date = rank.ffill(limit=limit), date.ffill(limit=limit)
         rank, date = rank.shift(lag), date.shift(lag)
     membership = getattr(dataset, "membership", None)

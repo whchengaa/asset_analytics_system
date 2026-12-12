@@ -5,7 +5,7 @@ import tempfile
 import pandas as pd
 
 from ..publications import publish_file
-from .reporting import checked, load_run
+from .reporting import checked, has_artifact, load_run
 
 
 def number(value, digits=2):
@@ -25,7 +25,7 @@ def table(columns, rows):
 
 def publish_performance(location):
     folder, manifest = load_run(location)
-    if manifest["mode"] != "backtest" or "daily_reconciliation.csv" not in manifest["artifacts"]:
+    if manifest["mode"] != "backtest" or not has_artifact("daily_reconciliation.csv", manifest):
         raise ValueError("A portfolio run with daily reconciliation evidence is required")
     def read(name):
         return pd.read_csv(checked(folder, name + ".csv", manifest))
@@ -88,7 +88,7 @@ def publish_performance(location):
                   "", table(["Security", "Currency", "FX move", f"Estimated P&L ({cash})"],
                             [(r.symbol, r.currency, percent(r.fx_shock), number(r.shock_pnl)) for r in scenario.itertuples()]),
                   "", f"Total scenario P&L is {number(final.shock_pnl)} {cash}.", ""])
-    if "liquidity_summary.csv" in manifest["artifacts"]:
+    if has_artifact("liquidity_summary.csv", manifest):
         sensitivity = read("liquidity_summary").iloc[0]
         assumptions = manifest["config"]["liquidity_scenario"]
         lines.extend(["## Execution sensitivity", "",
@@ -99,7 +99,7 @@ def publish_performance(location):
                 ("Fixed costs", percent(summary.total_return), number(summary.commissions), number(summary.slippage_cost)),
                 ("Volume-sensitive", percent(sensitivity.total_return), number(sensitivity.commissions),
                  number(sensitivity.slippage_cost))]), ""])
-    if "sector_attribution_checks.csv" in manifest["artifacts"]:
+    if has_artifact("sector_attribution_checks.csv", manifest):
         checks = read("sector_attribution_checks")
         evidence = manifest["config"]["analytics_evidence"]["benchmark_periods"]
         lines += ["## Benchmark sector attribution", "", f"The source is {evidence['source']}. "
@@ -112,7 +112,7 @@ def publish_performance(location):
                       table(["Daily effect", "Return"], [(key.replace("_", " ").title(), percent(last[key]))
                             for key in ("allocation", "selection", "interaction", "intraday_entry",
                                         "benchmark_return_gap", "residual", "active_return")]), ""]
-    if "factor_risk_checks.csv" in manifest["artifacts"]:
+    if has_artifact("factor_risk_checks.csv", manifest):
         checks = read("factor_risk_checks")
         evidence = manifest["config"]["analytics_evidence"]["factor_models"]
         lines += ["## Factor risk", "", f"The source is {evidence['source']}. Annual covariance and uncorrelated "

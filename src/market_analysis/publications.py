@@ -11,8 +11,9 @@ import tempfile
 from filelock import FileLock
 
 from .assets import sha256
-from .paths import PROJECT_DIR
-from .storage import copy_artifact
+from .paths import PROJECT_DIR, output_reference
+from .publication_catalog import TARGET, catalog_html
+from .storage import atomic_text, copy_artifact
 from .utils import atomic_json
 
 FAMILIES = ("daily", "weekly", "screens", "investment-research", "backtests", "portfolio")
@@ -57,16 +58,32 @@ def _index_rows(records):
 
 def _write_index(directory):
     records = _records(directory)
+    rows = list(_index_rows(records))
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="", dir=directory, delete=False) as out:
         tmp = Path(out.name)
         try:
             writer = csv.DictWriter(out, fieldnames=FIELDS)
             writer.writeheader()
-            writer.writerows(_index_rows(records))
+            writer.writerows(rows)
             out.flush()
             os.replace(tmp, directory / "index.csv")
         finally:
             tmp.unlink(missing_ok=True)
+    return records
+
+
+def _write_catalog(directory, records):
+    from .backtesting.catalog import CATALOG, catalog_text
+
+    atomic_text(directory / CATALOG, catalog_text(directory, list(_index_rows(records)), records))
+
+
+def _refresh_index(directory, family):
+    records = _write_index(directory)
+    output = directory.parent
+    atomic_text(output / TARGET, catalog_html(output, list(_index_rows(records)), records))
+    if family == "backtests":
+        _write_catalog(directory, records)
     return records
 
 
@@ -146,8 +163,15 @@ def publish_file(source_path, *, family, edition, title, run_id, view="", draft=
             dest = root / previous["path"]
             if not dest.is_file() or sha256(dest) != digest:
                 raise ValueError(f"Publication checksum mismatch: {dest}")
+            if previous["run_id"] == str(run_id):
+                references = {key: provenance[key] for key in ("run_path", "checks_path")
+                              if provenance and provenance.get(key)}
+                metadata = {**previous.get("provenance", {}), **references}
+                if metadata != previous.get("provenance", {}):
+                    receipt = directory / ".catalog" / family / (dest.name + ".json")
+                    atomic_json(receipt, {**previous, "provenance": metadata})
             if not _locked:
-                _write_index(directory)
+                _refresh_index(directory, family)
             return dest
         suffix = f"_draft-{draft:02d}" if draft else f"_r{revision:02d}" if revision > 1 else ""
         name = base + suffix + ext
@@ -169,7 +193,7 @@ def publish_file(source_path, *, family, edition, title, run_id, view="", draft=
                                   "provenance": {**previous.get("provenance", {}), **(provenance or {}),
                                                  "replaced_sha256": previous["sha256"]}})
             if not _locked:
-                _write_index(directory)
+                _refresh_index(directory, family)
             return dest
         if receipt.exists() or (dest.exists() and sha256(dest) != digest):
             raise FileExistsError(f"Different content already owns {dest}. Select a view or revision.")
@@ -183,7 +207,7 @@ def publish_file(source_path, *, family, edition, title, run_id, view="", draft=
                       recorded_at=datetime.now(timezone.utc).isoformat(), details=format_details, provenance=provenance or {})
         atomic_json(receipt, record)
         if not _locked:
-            _write_index(directory)
+            _refresh_index(directory, family)
     return dest
 
 
@@ -226,7 +250,7 @@ def publish_formats(paths, *, family, edition, title, run_id, root=PROJECT_DIR, 
         published = {key: publish_file(source, family=family, edition=edition, title=title, run_id=run_id,
                                        root=root, revision=revision, provenance=details, _locked=True)
                      for key, (source, details) in prepared.items()}
-        _write_index(directory)
+        _refresh_index(directory, family)
         return published
 
 
@@ -245,7 +269,7 @@ def verify_publications(root=PROJECT_DIR, *, rebuild=False):
     directory = root / "output/reports"
     directory.mkdir(parents=True, exist_ok=True)
     with FileLock(str(directory / ".publication.lock")):
-        records = _write_index(directory) if rebuild else _records(directory)
+        records = _refresh_index(directory, "backtests") if rebuild else _records(directory)
         problems = []
         index = directory / "index.csv"
         if index.exists():
@@ -255,6 +279,18 @@ def verify_publications(root=PROJECT_DIR, *, rebuild=False):
                 problems.append("Publication index does not match receipts")
         elif records:
             problems.append("Publication index missing")
+        if records:
+            start = directory.parent / TARGET
+            if (not start.is_file()
+                    or start.read_text(encoding="utf-8") != catalog_html(directory.parent, list(_index_rows(records)), records)):
+                problems.append("Report catalog is missing or stale. Run outputs reindex.")
+        if any(r["family"] == "backtests" for r in records):
+            from .backtesting.catalog import CATALOG, catalog_text
+
+            catalog = directory / CATALOG
+            if (not catalog.is_file()
+                    or catalog.read_text(encoding="utf-8") != catalog_text(directory, list(_index_rows(records)), records)):
+                problems.append("Backtest catalog is missing or stale. Run outputs reindex.")
         for row in records:
             path = root / row["path"]
             if not path.is_file() or sha256(path) != row["sha256"]:
@@ -278,6 +314,8 @@ def add_commands(commands):
     publish.add_argument("--edition", required=True)
     publish.add_argument("--title", required=True)
     publish.add_argument("--run-id", required=True)
+    publish.add_argument("--run-path", type=Path, help="Existing source directory under output/runs")
+    publish.add_argument("--checks-path", type=Path, help="Existing verification directory or file under output/checks")
     publish.add_argument("--view", default="")
     publish.add_argument("--revision", type=int)
     publish.add_argument("--draft", type=int, default=0)
@@ -289,9 +327,16 @@ def add_commands(commands):
 
 def run(args):
     if args.action == "publish":
+        evidence = {}
+        for key, kind in (("run_path", "runs"), ("checks_path", "checks")):
+            if path := getattr(args, key, None):
+                location = output_reference(path.expanduser().absolute(), kind)
+                if not location or (kind == "runs" and not path.expanduser().is_dir()):
+                    raise ValueError(f"Provide an existing path under output/{kind}: {path}")
+                evidence[key] = location
         print(publish_file(args.file, family=args.family, edition=args.edition, title=args.title,
                            run_id=args.run_id, view=args.view, revision=args.revision, draft=args.draft, portable=True,
-                           replace_existing=args.replace_existing))
+                           replace_existing=args.replace_existing, provenance=evidence))
         return 0
     result = verify_publications(rebuild=args.action == "reindex")
     print(json.dumps(result, indent=2))

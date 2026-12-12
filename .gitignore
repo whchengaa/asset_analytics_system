@@ -15,6 +15,7 @@
 !/src/**/*.py
 !/src/**/*.mjs
 !/src/**/*.swift
+!/src/market_analysis/backtesting/native/*.cpp
 !/src/market_analysis/chart_web/*.css
 !/src/market_analysis/chart_web/*.html
 !/src/market_analysis/chart_web/vendor/LICENSE

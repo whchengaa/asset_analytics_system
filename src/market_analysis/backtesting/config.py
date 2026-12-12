@@ -96,7 +96,7 @@ def load_settings(mode, name, overrides=None):
     common = {"name", "start", "end", "as_of", "symbols", "watchlist", "all_cached", "screen",
               "universe_history", "screen_archive", "screen_lag", "screen_valid_sessions", "price_basis",
               "close_delay_minutes", "chart_before", "chart_after", "chart_indicators", "category",
-              "cache_format", "fundamentals_commits", "price_revision_policy"}
+              "cache_format", "fundamentals_commits", "price_revision_policy", "catalog"}
     event = {"event", "event_label", "horizons", "horizon_unit", "endpoint_policy", "cooldown",
              "reference", "endpoint", "outcome", "yield_multiplier", "outcome_end"}
     portfolio = {"entry", "exit", "base_currency", "capital", "allocation", "allocation_mode",
@@ -140,6 +140,10 @@ def load_settings(mode, name, overrides=None):
         raise ValueError("price_revision_policy must be reconstruct or verified_by_cutoff")
     raw.setdefault("price_basis", "adjusted")
     raw.setdefault("name", path.stem)
+    catalog = raw.get("catalog", {})
+    if (not isinstance(catalog, dict) or catalog.keys() - {"title", "topic"}
+            or any(not isinstance(value, str) or not value.strip() or "\n" in value for value in catalog.values())):
+        raise ValueError("Catalog settings accept a one-line title and topic")
     screen = None
     indicators = raw.get("chart_indicators", [])
     if not isinstance(indicators, list) or any(not isinstance(value, str) for value in indicators):

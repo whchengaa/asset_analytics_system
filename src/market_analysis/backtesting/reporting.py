@@ -23,10 +23,17 @@ from ..metrics import METRIC_VERSION
 from ..paths import PROJECT_DIR, find_run, project_output, run_root
 from ..storage import atomic_csv, atomic_parquet
 from ..utils import atomic_json, package_versions
+from .catalog import archived_run
 from .history import date_text
 
 
 ROOT = run_root("backtests")
+LEDGERS = {"orders", "fills", "trades", "equity", "holdings", "cash_flows", "liquidity_equity",
+           "liquidity_fills", "liquidity_orders"}
+EVIDENCE = {"Summary": "summary.csv", "Events": "events.csv", "Outcomes": "outcomes.csv",
+            "Trades": "trades.csv", "Fills": "fills.csv", "Orders": "orders.csv",
+            "Daily NAV": "daily_reconciliation.csv", "Exposure": "exposures.csv",
+            "Coverage": "coverage.json", "Variants": "liquidity_summary.csv"}
 
 
 def plain(value):
@@ -129,7 +136,9 @@ def new_run(dataset, settings, tables, charts):
             saved = json.loads(path.read_text())
             if saved.get("status") in {"charts_pending", "complete", "chart_errors"}:
                 return publish_locked(folder, saved)
-        manifest = {**config, "built_at": pd.Timestamp.now(tz="UTC").isoformat(), "run_id": run_id, "status": "writing", "artifacts": {}}
+        manifest = {**config, "workflow": "market-analysis-backtest", "workflow_version": 1,
+                    "built_at": pd.Timestamp.now(tz="UTC").isoformat(), "run_id": run_id, "status": "writing",
+                    "parent_runs": [], "artifacts": {}, "table_paths": {}, "artifact_roles": {}}
         atomic_json(path, manifest)
         files = manifest["artifacts"]
         requests = []
@@ -189,21 +198,34 @@ def new_run(dataset, settings, tables, charts):
         for name, rows in tables.items():
             if name in {"events", "trades", "outcomes"}:
                 rows = [{**row, "chart": links.get(row["id"])} for row in rows]
-            output = folder / f"{name}.csv"
+            relative = f"{'ledgers' if name in LEDGERS else 'results'}/{name}.csv"
+            output = folder / relative
             frame = pd.DataFrame(rows)
             if frame.empty and not len(frame.columns):
                 frame = pd.DataFrame(columns=["status"])
             atomic_csv(frame, output, index=False, float_format="%.17g")
-            files[output.name] = sha256(output)
+            files[relative] = sha256(output)
+            manifest["table_paths"][output.name] = relative
         for name, payload in (("coverage.json", plain(dataset.coverage)), ("chart_requests.json", requests)):
             atomic_json(folder / name, payload)
             files[name] = sha256(folder / name)
+        manifest["artifact_roles"] = {role: evidence_path(name, manifest)
+                                      for role, name in EVIDENCE.items() if has_artifact(name, manifest)}
         manifest.update(status="charts_pending", required_charts=len(requests))
         atomic_json(path, manifest)
         return publish_locked(folder, manifest)
 
 
+def evidence_path(name, manifest):
+    return manifest.get("table_paths", {}).get(name, name)
+
+
+def has_artifact(name, manifest):
+    return evidence_path(name, manifest) in manifest["artifacts"]
+
+
 def checked(folder, relative, manifest):
+    relative = evidence_path(relative, manifest)
     path = folder / relative
     if sha256(path) != manifest["artifacts"][relative]:
         raise ValueError(f"Saved evidence failed checksum: {relative}")
@@ -289,11 +311,18 @@ def save_html(folder, manifest, index):
                                        "warmup_start", "warmup_end", "execution", "reason")}
         for row in coverage.values()
     ])
-    files = [name for name in manifest["artifacts"] if "/" not in name and name != "report.html"]
+    files = [name for name in manifest["artifacts"]
+             if ("/" not in name or name.startswith(("results/", "ledgers/"))) and name != "report.html"]
     files.extend(["manifest.json", "chart_index.csv"])
     links = " · ".join(f'<a href="{quote(name)}">{escape(name)}</a>' for name in sorted(set(files)))
     config = manifest["config"]
     title = escape(config["name"])
+    rules = {key: config[key] for key in ("event", "entry", "exit", "screen_definition") if key in config}
+    assumptions = {key: config[key] for key in ("symbols", "price_basis", "capital", "base_currency",
+                                                "benchmark", "benchmark_return_basis", "commission_bps",
+                                                "slippage_bps") if key in config}
+    evidence = manifest.get("artifact_roles", {})
+    primary = " · ".join(f'<a href="{quote(name)}">{escape(role)}</a>' for role, name in evidence.items())
     rows = []
     for row in index:
         image = (f'<a href="{quote(row["image"])}">Open PNG</a>' if row["status"] == "rendered"
@@ -322,7 +351,10 @@ Data as of {escape(manifest['as_of'])} · {status}</p>
 <p>Cached price revisions and the selected ticker universe are frozen for this run.
 Coverage and dates for each individual record are available below.
 Returns and fractions in CSVs use decimal units.</p>
-<p>{links}</p><h2>Summary</h2><div class="scroll">{summary.to_html(index=False, na_rep="—", float_format=lambda x: f"{x:.5g}")}</div>
+<p>{primary}</p><h2>Summary</h2><div class="scroll">{summary.to_html(index=False, na_rep="—", float_format=lambda x: f"{x:.5g}")}</div>
+<details><summary>Rules and assumptions</summary>
+<pre>{escape(json.dumps({**assumptions, **rules}, indent=2))}</pre></details>
+<details><summary>All saved evidence</summary><p>{links}</p></details>
 <h2>Coverage by ticker</h2><div class="scroll">{coverage_table.to_html(index=False, na_rep="—")}</div>
 <h2>Individual charts</h2><input type="search" aria-label="Filter charts" placeholder="Filter by ticker, date, or record">
 <div class="scroll">{table}</div>
@@ -344,12 +376,21 @@ document.querySelector('input').addEventListener('input', e => {{
         Path(temp).unlink(missing_ok=True)
 
 
-def load_run(location):
+def load_run(location, *, allow_archived=False):
+    location = str(location)
     folder = project_output(find_run("backtests", location) if Path(location).name == location else Path(location))
-    manifest = json.loads((folder / "manifest.json").read_text())
-    if manifest.get("schema") not in {1, 2} or manifest.get("status") == "writing":
-        raise ValueError("Saved run has no published analytical evidence")
-    return folder, manifest
+    path = folder / "manifest.json"
+    if path.is_file():
+        manifest = json.loads(path.read_text())
+        if manifest.get("mode") in {"backtest", "study"} and manifest.get("schema") in {1, 2}:
+            if manifest.get("status") == "writing":
+                raise ValueError("Saved run is still writing analytical evidence")
+            return folder, manifest
+    if allow_archived and folder.is_dir():
+        if path.is_file() and manifest.get("artifact_roles"):
+            return folder, manifest
+        return folder, archived_run(folder)
+    raise ValueError("This run has no packaged replay manifest. Use 'backtest inspect' for archived evidence.")
 
 
 def resume(location):

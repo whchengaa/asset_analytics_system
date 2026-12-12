@@ -7,6 +7,18 @@ import tempfile
 from filelock import FileLock
 
 
+def atomic_text(path, text):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, temporary = tempfile.mkstemp(prefix=".", dir=path.parent)
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            stream.write(text)
+        os.replace(temporary, path)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
 def atomic_csv(frame, path, *args, **kwargs):
     _atomic_frame(frame.to_csv, path, *args, **kwargs)
 

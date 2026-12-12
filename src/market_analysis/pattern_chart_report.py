@@ -14,7 +14,7 @@ from .calendars import MarketClock, utc_timestamp
 from .charts import plot_research_period, plotting
 from .level_chart_report import _verified_rows
 from .screen_history import SYMBOL, daily_prices, frozen_instrument
-from .paths import PROJECT_DIR, project_output
+from .paths import project_output, run_workflow, workflow_job
 from .patterns import PATTERN_ASSET_LABELS, PATTERN_LABELS, PATTERN_VERSION, STAGE_ORDER
 from .prices import moving_average
 from .storage import copy_artifact
@@ -303,7 +303,7 @@ def chart_saved_pattern_screen(run_dir, destination, config):
                      show_bollinger=False, data_mode="cache_only")
     store = CacheStore(config)
     clock = MarketClock(utc_timestamp(config.as_of), "2000-01-01", config.close_delay_minutes)
-    work = PROJECT_DIR / "tmp/pdfs"
+    work = workflow_job("work", run_workflow(run_dir, "screens"), run_dir.resolve().name)
     work.mkdir(parents=True, exist_ok=True)
     plt = plotting()
     from matplotlib.backends.backend_pdf import PdfPages

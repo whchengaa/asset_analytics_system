@@ -61,6 +61,27 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(first["md"].read_bytes(), second["md"].read_bytes())
         self.assertEqual(publish_formats({"md": self.source, "html": html}, **options), second)
 
+    def test_catalog_refresh_groups_formats_and_preserves_evidence(self):
+        run = self.root / "output/runs/custom/frozen-1"
+        checks = self.root / "output/checks/custom/frozen-1"
+        run.mkdir(parents=True)
+        checks.mkdir(parents=True)
+        audit = checks / "report audit.json"
+        audit.write_text("{}")
+        html = self.root / "notes.html"
+        html.write_text("<p>First edition</p>")
+        options = {key: self.options[key] for key in ("root", "family", "edition", "title", "run_id")}
+        options["provenance"] = {"run_path": run.relative_to(self.root).as_posix(),
+                                 "checks_path": audit.relative_to(self.root).as_posix()}
+        publish_formats({"md": self.source, "html": html}, **options)
+        start = self.root / "output/START-HERE.html"
+        self.assertEqual(start.read_text().count('data-status="current"'), 1)
+        self.assertIn('href="runs/custom/frozen-1"', start.read_text())
+        self.assertIn('href="checks/custom/frozen-1/report%20audit.json"', start.read_text())
+        start.write_text("stale")
+        self.assertTrue(verify_publications(self.root)["errors"])
+        self.assertEqual(verify_publications(self.root, rebuild=True)["errors"], [])
+
     def test_conflict_draft_legacy_and_invalid_date(self):
         publish_file(self.source, **self.options)
         self.source.write_text("different")

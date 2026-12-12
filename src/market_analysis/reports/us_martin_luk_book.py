@@ -26,7 +26,7 @@ from ..charts import (
 from ..config import ReportConfig
 from ..engine import MarketReport
 from ..martin_luk_screen import EMA_WINDOWS, emas
-from ..paths import PROJECT_DIR, project_output
+from ..paths import project_output, run_workflow, workflow_job
 from ..screen_history import frozen_us_history, saved_matches, sector_order
 from ..storage import copy_artifact
 from .us_stage2_book import GOLD, INK, LEFT, MUTED, RIGHT, SIZE, _background, _cap, _line, _text
@@ -516,7 +516,7 @@ def build(run_dir, destination, *, group_by="sector", findings_path=None):
         plan = chart_page_plan(charts, 4, 2)
         if [entry["category"] for entry in plan if not entry["charts"]] != list(summary["sectors"]):
             raise ValueError("The chart layout changed the sector ranking")
-    work = PROJECT_DIR / "tmp/pdfs"
+    work = workflow_job("work", run_workflow(run_dir, "martin-luk"), run_dir.resolve().name)
     work.mkdir(parents=True, exist_ok=True)
     destination.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=work, prefix="martin-luk-") as temporary:

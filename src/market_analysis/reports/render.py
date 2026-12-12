@@ -40,6 +40,7 @@ def main(argv=None) -> None:
     parser.add_argument("--run-id", help="Source run for a library edition")
     parser.add_argument("--header")
     parser.add_argument("--footer")
+    parser.add_argument("--continuous", action="store_true", help="Keep report sections in the normal page flow")
     parser.add_argument("--title")
     parser.add_argument("--edition", help="Report edition shown in the page footer")
     args = parser.parse_args(argv)
@@ -207,7 +208,9 @@ def main(argv=None) -> None:
         trs = node.xpath(".//tr")
         count = max(len(row.xpath("./th|./td")) for row in trs)
         headings = " ".join(trs[0].itertext()).lower()
-        if count == 4:
+        if args.continuous:
+            proportions = [1 / count] * count
+        elif count == 4:
             proportions = [0.12, 0.29, 0.24, 0.35] if "company" in headings else [0.08, 0.21, 0.34, 0.37]
         elif "asset or index" in headings:
             proportions = [0.29, 0.18, 0.53]
@@ -261,7 +264,7 @@ def main(argv=None) -> None:
         if tag in {"h1", "h2", "h3"}:
             flush_ticker()
             title = " ".join(node.itertext())
-            if tag == "h2":
+            if tag == "h2" and not args.continuous:
                 if not first_section:
                     story.append(PageBreak())
                 first_section = False

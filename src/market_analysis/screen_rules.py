@@ -14,6 +14,7 @@ from .levels import LevelSettings
 from .patterns import PATTERN_ASSET_LABELS, PatternSettings
 from .stage2 import Stage2Settings
 from .trader_screen import TraderSettings
+from .martin_luk_screen import LUK_SECTIONS, validate_profile
 
 OPERATORS = {">": gt, ">=": ge, "<": lt, "<=": le, "==": eq, "!=": ne}
 
@@ -104,13 +105,14 @@ class Screen:
     candle_reversal: CandleReversalSettings | None = None
     stage2: Stage2Settings | None = None
     trader: TraderSettings | None = None
+    martin_luk: dict | None = None
 
 
 def load_screen(path):
     with Path(path).open("rb") as stream:
         raw = tomllib.load(stream)
     if set(raw) - {"name", "filter", "markets", "asset_types", "rank", "limit", "levels", "patterns",
-                   "candle_reversal", "stage2", "trader"}:
+                   "candle_reversal", "stage2", "trader", *LUK_SECTIONS}:
         raise ValueError("Unknown screen settings")
     name = raw.get("name", Path(path).stem)
     if not isinstance(name, str) or not name.strip():
@@ -140,10 +142,16 @@ def load_screen(path):
     candle_reversal = None
     stage2 = None
     trader = None
+    martin_luk = None
     settings = ("filter", "levels", "patterns", "candle_reversal", "stage2", "trader")
-    if sum(key in raw for key in settings) != 1:
+    luk = bool(raw.keys() & LUK_SECTIONS.keys())
+    if sum(key in raw for key in settings) + luk != 1:
         raise ValueError("Define exactly one screen type: " + ", ".join(f"[{key}]" for key in settings))
-    if "levels" in raw:
+    if luk:
+        if rank or limit is not None or selections != [("US",), ("stock",)]:
+            raise ValueError("The Martin Luk profile requires US stocks without a rank or limit override")
+        martin_luk = validate_profile(raw)
+    elif "levels" in raw:
         if "rank" in raw:
             raise ValueError("A [levels] screen uses directional proximity for filtering and ranking")
         levels = LevelSettings.from_config(raw["levels"])
@@ -173,7 +181,7 @@ def load_screen(path):
         metric_definition(rank["metric"])
         metrics.add(rank["metric"])
     return Screen(name, rule, tuple(sorted(metrics)), *selections, rank.get("metric"),
-                  descending, group, limit, raw, levels, patterns, candle_reversal, stage2, trader)
+                  descending, group, limit, raw, levels, patterns, candle_reversal, stage2, trader, martin_luk)
 
 
 def _values(operand, frame, allow_stale):

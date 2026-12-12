@@ -1,0 +1,14 @@
+[variants.opening-price]
+entry_policy = "opening_price_scenario"
+
+[variants.following-open]
+entry_policy = "following_session_open"
+
+[variants.profit-taking]
+entry_policy = "following_session_open"
+profit = { mode = 1, arm = 0.40, trigger = 0.40, fraction = 0.25, keep = 0.0, rearm = 0.0, limit = 1, signal = 0 }
+
+[variants.spy-rotation]
+entry_policy = "following_session_open"
+profit = { mode = 1, arm = 0.40, trigger = 0.40, fraction = 0.25, keep = 0.0, rearm = 0.0, limit = 1, signal = 0 }
+rotation = { asset = 1, gate = 1, source = 1, fraction = 1.0, cap = 1.0, reserve = 100000.0, top = 0 }
