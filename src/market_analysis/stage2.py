@@ -9,7 +9,6 @@ import numpy as np
 from .patterns import _alternating, _confirmed_swings
 from .prices import moving_average, weekly_bars
 
-RS_LOOKBACKS = (63, 126, 189, 252)
 PRICE_LOOKBACK = 252
 
 
@@ -57,12 +56,6 @@ class Stage2Settings:
         return result
 
 
-def relative_strength_score(close):
-    """Weighted trailing price returns. Percentile ranking is done across listings."""
-    return float(sum(weight * (close[-1] / close[-n - 1] - 1)
-                     for n, weight in zip(RS_LOOKBACKS, (0.4, 0.2, 0.2, 0.2), strict=True)))
-
-
 def _rising(series, sessions):
     samples = series.iloc[-1 - sessions:]
     if len(samples) != sessions + 1:
@@ -81,7 +74,6 @@ def trend_template(bars, settings):
         "sma200_rise": _rising(sma200, settings.sma_rise_sessions),
         "preferred_sma200_rise": _rising(sma200.dropna(), settings.preferred_sma_rise_sessions),
         "above_52w_low": last / low - 1, "below_52w_high": 1 - last / high,
-        "rs_score": relative_strength_score(close.to_numpy()),
     }
     result["trend_template_price"] = bool(
         last > result["sma50"] > result["sma150"] > result["sma200"]

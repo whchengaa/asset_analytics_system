@@ -50,7 +50,8 @@ PATTERNS = {
     "flat_base": "Flat base", "cup_handle": "Cup with handle", "double_bottom": "Double bottom",
 }
 GATES = {
-    "industry_proxy": "industry rank", "rs_proxy": "RS rank", "eps_proxy": "EPS rank", "eps_yoy": "quarterly EPS",
+    "industry_proxy": "industry rank", "rs_rating": "RS Rating", "rs_proxy": "saved RS rank",
+    "eps_proxy": "EPS rank", "eps_yoy": "quarterly EPS",
     "sales_yoy": "quarterly sales", "annual_eps_yoy_1": "latest annual EPS",
     "annual_eps_yoy_2": "prior annual EPS", "annual_eps_yoy_3": "older annual EPS",
     "roe_proxy": "ROE", "market_proxy": "market trend", **STAGE,
@@ -218,16 +219,18 @@ def _chart(method, row, item, raw, config, benchmark, path):
                          edgecolor=BACKGROUND, lw=0.7, zorder=19)
         _panel(figure, shown, frame, benchmark, brandt)
         level = f"Entry {format_price(row['entry'])}    |    Stop {format_price(stop)}"
+        rs = _fmt(row.get("rs_rating", row.get("rs_proxy")), ".0f")
+        rs_label = "RS Rating" if "rs_rating" in row else "Saved RS rank"
         if brandt:
             level += f"    |    Target {format_price(target)}    |    {row['reward_risk']:.2f}R"
             detail = f"{row['base_weeks']:.0f} weeks  |  ATR at setup {row['atr30']:.3f}  |  Buffer {row['atr_fraction']:.0%}"
         elif method == "oneil":
             level += f"    |    Buy cap {format_price(row['max_entry'])}    |    Targets {format_price(target)} / {format_price(row['target_2'])}"
-            detail = f"RS rank {_fmt(row.get('rs_proxy'), '.0f')}  |  EPS YoY {_fmt(row.get('eps_yoy'), '+.0%')}  |  Sales YoY {_fmt(row.get('sales_yoy'), '+.0%')}"
+            detail = f"{rs_label} {rs}  |  EPS YoY {_fmt(row.get('eps_yoy'), '+.0%')}  |  Sales YoY {_fmt(row.get('sales_yoy'), '+.0%')}"
         else:
             level += f"    |    Buy cap {format_price(row['max_entry'])}    |    Base re-entry {format_price(row['failure_below'])}"
             detail = (f"5-close range {_fmt(row.get('tightness'), '.1%')}  |  Dry-up {_fmt(row.get('quiet_volume_ratio'), '.2f')}x"
-                      f"  |  RS / EPS rank {_fmt(row.get('rs_proxy'), '.0f')} / {_fmt(row.get('eps_proxy'), '.0f')}")
+                      f"  |  {rs_label} {rs}  |  EPS rank {_fmt(row.get('eps_proxy'), '.0f')}")
         figure.text(0.065, 0.910, level, color=INK, fontsize=9, parse_math=False)
         latest_volume = shown["Volume"].iloc[-1]
         baseline = shown[f"Volume_SMA_{settings.volume_ma_window}"].iloc[-1]
@@ -328,7 +331,7 @@ def _front_matter(path, method, records, manifests, sectors, page_numbers, bench
         end = benchmark.index[-1].strftime("%B %d, %Y") if len(benchmark) else "an unavailable cutoff"
         shared.extend((
             f"The RS line is stock close divided by SPY close, rebased at the first common displayed session. SPY ends {end}.",
-            "Official IBD ratings and comparable sponsorship data are unavailable. The book uses the saved screening proxies.",
+            "Each chart shows the RS Rating saved with its screen. EPS and industry rankings use screening proxies.",
         ))
     groups = [
         ("Technical indicators", indicator_notes),

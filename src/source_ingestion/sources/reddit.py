@@ -13,6 +13,8 @@ def normalize(row):
     post_id = identity(url) or str(row.get("id", "")).removeprefix("t3_")
     detail = row.get("detail") or {}
     detail_evidence = detail.get("verification") or {}
+    body_evidence = row.get("body_verification") or detail.get("body_verification") or {}
+    media_evidence = row.get("media_verification") or detail.get("media_verification") or {}
     try:
         timestamp_matches = parse_time(detail.get("datetime")) == parse_time(row.get("datetime"))
     except (TypeError, ValueError):
@@ -42,8 +44,16 @@ def normalize(row):
         and identity(url) == post_id
     )
     verified = browser_verified or classic_verified or row.get("verified") is True
-    text = detail.get("text") if verified and detail.get("text") is not None else row.get("text", "")
-    images = detail.get("images") if verified and detail.get("images") is not None else row.get("images", [])
+    body_verified = (
+        body_evidence.get("status") == "verified"
+        and body_evidence.get("id_matches") is True
+        and body_evidence.get("title_matches") is True
+        and body_evidence.get("timestamp_matches") is True
+        and body_evidence.get("opening_matches") is True
+        and body_evidence.get("complete_body") is True
+    )
+    text = detail.get("text") if (verified or body_verified) and detail.get("text") is not None else row.get("text", "")
+    images = detail.get("images") if (verified or body_verified) and detail.get("images") is not None else row.get("images", [])
     return {
         "id": post_id,
         "url": url,
@@ -54,6 +64,8 @@ def normalize(row):
         "text_origin": (
             "browser_verified_detail"
             if browser_verified
+            else "browser_verified_detail_body"
+            if body_verified
             else "browser_verified_expanded_feed"
             if classic_verified
             else "legacy_verified_detail"
@@ -68,6 +80,8 @@ def normalize(row):
             if browser_verified
             else dict(feed_evidence)
             if classic_verified
+            else dict(detail_evidence)
+            if detail_evidence.get("basis") == "built_in_browser_detail"
             else {
                 "status": "verified" if verified else "unresolved",
                 "basis": "legacy_explicit_verified_flag" if verified else "legacy_preview",
@@ -78,11 +92,19 @@ def normalize(row):
                 ),
             }
         ),
+        **({"body_verification": dict(body_evidence)} if body_evidence else {}),
+        **({"media_verification": dict(media_evidence)} if media_evidence else {}),
+        **({"feed_preview_variation": row["feed_preview_variation"]}
+           if row.get("feed_preview_variation") else {}),
         "links": detail.get("links", [])
         + ([{"url": row["outbound"], "text": "Outbound link"}] if row.get("outbound") else []),
-        "notes": ["Full attachment sequence was not verified."]
-        if row.get("type") == "multi_media" and not verified
-        else [],
+        "notes": (
+            [media_evidence.get("reason", "Media completeness remains unresolved.")]
+            if media_evidence and media_evidence.get("status") != "verified"
+            else ["Full attachment sequence was not verified."]
+            if row.get("type") == "multi_media" and not verified
+            else []
+        ),
         "blocks": row.get("blocks", []),
         "legacy": original,
     }

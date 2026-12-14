@@ -12,7 +12,7 @@ import pandas as pd
 
 from .assets import sha256
 from .cache import CacheStore
-from .calendars import MarketClock, utc_timestamp
+from .calendars import MarketClock, REGIONAL_SESSION_CLOSURES, utc_timestamp
 from .config import ReportConfig
 from .ingestion import cached_instrument
 from .market_caps import USD_FX_SYMBOLS, _fx_quote
@@ -20,6 +20,7 @@ from .martin_luk_screen import DEFAULT_PROFILE, evaluate
 from .paths import PROJECT_DIR, project_output
 from .patterns import pattern_asset_type
 from .prices import repair_split_prices
+from .relative_strength import REGIONAL_BENCHMARKS as BENCHMARKS
 from .screen_history import SYMBOL, consecutive_us_history
 from .storage import atomic_csv, copy_artifact
 from .utils import atomic_json
@@ -31,16 +32,7 @@ REGIONS = {
     "korea_japan": ("Korea and Japan", ("KR", "JP"), "taiwan_korea_japan"),
     "taiwan": ("Taiwan", ("TW",), "taiwan_korea_japan"),
 }
-BENCHMARKS = {
-    "US": ("SPY", "US", "S&P 500"),
-    "HK": ("2800.HK", "HK", "Hang Seng"),
-    "SH": ("510300.SS", "SH", "CSI 300"),
-    "SZ": ("510300.SS", "SH", "CSI 300"),
-    "KR": ("069500.KS", "KR", "KOSPI 200"),
-    "JP": ("1306.T", "JP", "TOPIX"),
-    "TW": ("0050.TW", "TW", "FTSE TWSE Taiwan 50"),
-}
-CLOSURES = {"KR": ("2026-06-03", "2026-07-17")}
+CLOSURES = {"KR": REGIONAL_SESSION_CLOSURES["KR"]}
 KRX_CLOSURE_NOTICE = (
     "https://docs.publicnow.com/viewDoc?filename=37151%5CEXT%5CC324C1207E64FD91B987648534FF8545ABCD902C_"
     "BF3AB79ADDE83CEC7F9E6943AC7D9D2E9DBFEFDE.PDF"

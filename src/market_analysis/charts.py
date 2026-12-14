@@ -186,7 +186,7 @@ def _draw_rsi(ax, x, rsi):
     ax.set_yticks([30, 50, 70])
 
 
-def plot_stock(report, symbol, timeframe, *, figure=None, title_suffix=""):
+def plot_stock(report, symbol, timeframe, *, figure=None, title_suffix="", lower_panel=None):
     from matplotlib.ticker import FuncFormatter, MaxNLocator
 
     item, config = report.by_symbol[symbol], report.config
@@ -244,22 +244,18 @@ def plot_stock(report, symbol, timeframe, *, figure=None, title_suffix=""):
         )
         volume_ax.tick_params(axis="x", labelbottom=False)
     ax.tick_params(axis="x", labelbottom=False)
-    rsi_ax = fig.add_axes([0.08, 0.045, 0.815, 0.108], sharex=ax)
-    rsi = selected[f"RSI_{RSI_PERIOD}"]
-    _draw_rsi(rsi_ax, x, rsi)
-    rsi_ax.set_ylim(max(0, min(30, rsi.min()) - 7), min(100, max(70, rsi.max()) + 7))
-    latest_rsi = rsi.iloc[-1]
-    value = f"{latest_rsi:.3f}" if pd.notna(latest_rsi) else "N/A"
-    rsi_ax.text(0, 1.06, "RSI", transform=rsi_ax.transAxes, va="bottom", fontsize=8)
-    rsi_ax.text(
-        0.032,
-        1.06,
-        f"RSI{RSI_PERIOD}:{value}",
-        transform=rsi_ax.transAxes,
-        va="bottom",
-        color=MA_COLOURS[50],
-        fontsize=8,
-    )
+    lower_ax = fig.add_axes([0.08, 0.045, 0.815, 0.108], sharex=ax)
+    if lower_panel is None:
+        rsi = selected[f"RSI_{RSI_PERIOD}"]
+        _draw_rsi(lower_ax, x, rsi)
+        lower_ax.set_ylim(max(0, min(30, rsi.min()) - 7), min(100, max(70, rsi.max()) + 7))
+        latest_rsi = rsi.iloc[-1]
+        value = f"{latest_rsi:.3f}" if pd.notna(latest_rsi) else "N/A"
+        lower_ax.text(0, 1.06, "RSI", transform=lower_ax.transAxes, va="bottom", fontsize=8)
+        lower_ax.text(0.032, 1.06, f"RSI{RSI_PERIOD}:{value}", transform=lower_ax.transAxes,
+                      va="bottom", color=MA_COLOURS[50], fontsize=8)
+    else:
+        lower_panel(lower_ax, x, selected)
     draw_price_bars(ax, x, selected, config.chart_type == "candlestick")
     unit = "D" if timeframe == "daily" else "W"
     for window in config.ma_windows:
@@ -332,13 +328,13 @@ def plot_stock(report, symbol, timeframe, *, figure=None, title_suffix=""):
     ax.set_ylabel(f"Price ({item.currency})", fontsize=9)
     ax.set_xlim(-1, len(selected))
     # Trading bars have equal spacing, like the reference, without empty weekends.
-    rsi_ax.xaxis.set_major_locator(MaxNLocator(nbins=7, integer=True))
+    lower_ax.xaxis.set_major_locator(MaxNLocator(nbins=7, integer=True))
 
     def date_label(position, _):
         index = int(round(position))
         return selected.index[index].strftime("%Y/%m/%d") if 0 <= index < len(selected) else ""
 
-    rsi_ax.xaxis.set_major_formatter(FuncFormatter(date_label))
+    lower_ax.xaxis.set_major_formatter(FuncFormatter(date_label))
     last_bar = selected.iloc[-1]
     if config.show_bollinger:
         fig.text(0.065, 0.905, f"BOLL({config.bb_window},{config.bb_std:g})", fontsize=8, color=INK)

@@ -8,7 +8,7 @@ from pathlib import Path
 import pandas as pd
 
 from ..cache import CacheStore
-from ..calendars import utc_timestamp
+from ..calendars import REGIONAL_SESSION_CLOSURES, utc_timestamp
 from ..config import ReportConfig
 from ..discovery.inputs import identify, read_json
 from ..martin_luk_regional import REGIONS, RegionalClock, _selection
@@ -22,7 +22,7 @@ WINDOWS = (50, 150, 200)
 SLOPE = 5
 GROUPS = ("All-time highs", "52-week highs excluding all-time highs")
 MARKET_REGION = {market: key for key, (_, markets, _) in REGIONS.items() for market in markets}
-TAIWAN_CLOSURE = "2026-07-10"
+TAIWAN_CLOSURE = REGIONAL_SESSION_CLOSURES["TW"][0]
 TAIWAN_CLOSURE_SOURCE = "https://www.skis.com.tw/doc/Announcement/20260709201758.htm"
 
 

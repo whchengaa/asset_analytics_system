@@ -1,7 +1,5 @@
 """Coverage and evidence checks for the US Stage 1-to-2 screener."""
 
-from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 
 import numpy as np
@@ -10,7 +8,7 @@ import pandas as pd
 from market_analysis.paths import CONFIG_DIR
 from market_analysis.screen_rules import load_screen
 from market_analysis.stage2 import Stage2Settings, _recovery, trend_template
-from market_analysis.stage2_screen import OHLCV, _add_quote_bars, _official_rs, sector_order
+from market_analysis.stage2_screen import OHLCV, _add_quote_bars, sector_order
 
 
 class Stage2Tests(unittest.TestCase):
@@ -61,11 +59,3 @@ class Stage2Tests(unittest.TestCase):
     def test_sector_rank_uses_count_then_name(self):
         frame = pd.DataFrame({"sector": ["Technology", "Industrials", "Healthcare", "Technology"]})
         self.assertEqual(sector_order(frame), [("Technology", 2), ("Healthcare", 1), ("Industrials", 1)])
-
-    def test_official_ratings_must_match_the_screen_session(self):
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / "rs.csv"
-            path.write_text("symbol,session,rs_rating\nPLMR,2026-12-01,94\n")
-            self.assertEqual(_official_rs(path, pd.Timestamp("2026-12-01")), {"PLMR": 94})
-            with self.assertRaises(ValueError):
-                _official_rs(path, pd.Timestamp("2026-12-02"))

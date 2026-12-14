@@ -7,6 +7,10 @@ import pandas as pd
 from .constants import MARKETS
 
 _CALENDAR_FACTORY_LOCK = Lock()
+REGIONAL_SESSION_CLOSURES = {
+    "KR": ("2026-06-03", "2026-07-17"),
+    "TW": ("2026-07-10",),
+}
 
 
 def utc_timestamp(value=None):

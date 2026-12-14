@@ -8,7 +8,6 @@ from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
 
-import numpy as np
 import pandas as pd
 
 from .assets import sha256
@@ -19,7 +18,9 @@ from .discovery.settings import load_settings
 from .paths import PROJECT_DIR, run_root
 from .patterns import pattern_asset_type
 from .prices import price_frame
-from .stage2 import PRICE_LOOKBACK, RS_LOOKBACKS, transition_evidence, trend_template
+from .relative_strength import RS_METHOD
+from .rs_history import load_ratings, rating_receipt
+from .stage2 import PRICE_LOOKBACK, transition_evidence, trend_template
 from .storage import atomic_csv
 from .utils import atomic_json
 from .valuations import positive_number
@@ -42,37 +43,22 @@ def _scan_history(row, store, sessions, quotes, settings):
     if history is None:
         return outcome, None
     item, raw, quote = history
-    if len(raw) < max(PRICE_LOOKBACK, max(RS_LOOKBACKS) + 1, 200 + settings.sma_rise_sessions):
+    if len(raw) < max(PRICE_LOOKBACK, 200 + settings.sma_rise_sessions):
         return {**outcome, "reason": "insufficient_consecutive_history"}, None
     bars = price_frame(raw, store.config.price_basis)
     trend, sma150, sma200 = trend_template(bars, settings)
     return {**outcome, **trend}, (item, quote, bars, sma150, sma200) if trend["trend_template_price"] else None
 
 
-def _official_rs(path, expected):
-    if path is None:
-        return None
-    table = pd.read_csv(path, keep_default_na=False, dtype={"symbol": str, "session": str})
-    if not {"symbol", "session", "rs_rating"}.issubset(table.columns):
-        raise ValueError("RS CSV needs symbol, session and rs_rating columns")
-    table["symbol"] = table["symbol"].str.strip().str.upper()
-    ratings = pd.to_numeric(table["rs_rating"], errors="coerce")
-    if (table.empty or table["symbol"].duplicated().any() or table["symbol"].eq("").any()
-            or not table["session"].eq(expected.date().isoformat()).all()
-            or not (ratings.between(1, 99) & ratings.mod(1).eq(0)).all()):
-        raise ValueError("RS CSV needs distinct symbols, integral rs_rating 1–99 and the exact screen session")
-    return dict(zip(table["symbol"], ratings.astype(int), strict=True))
-
-
-def run_stage2_screen(screen, rows, config, *, workers=4, snapshot=None, quote_path=None, rs_path=None, symbol=None):
+def run_stage2_screen(screen, rows, config, *, workers=4, snapshot=None, quote_path=None, symbol=None):
     settings = screen.stage2
     config = replace(config, price_basis="provider_close")
     clock = history_window(config, settings)
     expected = clock.latest_completed("US")
     sessions = clock.sessions("US", clock.start, expected)
     quotes, quote_capture = load_quotes(quote_path, expected, clock.now, clock=clock) if quote_path is not None else ({}, None)
-    official = _official_rs(rs_path, expected)
-    rs_label = "IBD RS Rating" if official is not None else "RS percentile proxy"
+    rs_receipt = rating_receipt("US")
+    rs_label = "Fred6724 RS Rating"
     targets = {row["symbol"]: row for row in rows if row.get("market") == "US"
                and pattern_asset_type(row.get("asset_type")) == "stock"}
     if not targets or (symbol is not None and symbol not in targets):
@@ -90,21 +76,19 @@ def run_stage2_screen(screen, rows, config, *, workers=4, snapshot=None, quote_p
                 candidates[row["symbol"]] = details
             if n % 1000 == 0:
                 print(f"Read {n:,}/{len(targets):,} listings", flush=True)
-    scores = pd.Series({ticker: row["rs_score"] for ticker, row in history.items() if "rs_score" in row}, dtype=float)
-    proxy = scores.rank(method="average", pct=True).mul(100).apply(np.ceil).clip(1, 99).astype(int)
-    ratings = official if official is not None else proxy.to_dict()
+    ratings = load_ratings("US", dates=(expected,), symbols=targets, receipt=rs_receipt).set_index("symbol").rating.to_dict()
     discovery = load_settings()
     matches = []
     for ticker, row in history.items():
         row["rs_rating"] = ratings.get(ticker)
         row["rs_basis"] = rs_label
-        if "rs_score" not in row:
+        if "trend_template_price" not in row:
             continue
         if not row["trend_template_price"]:
             row.update(result="failed", reason="trend_template_price")
             continue
         if row["rs_rating"] is None:
-            row["reason"] = "missing_official_rs"
+            row["reason"] = "missing_rs_rating"
             continue
         if row["rs_rating"] < settings.min_rs:
             row.update(result="failed", reason="relative_strength")
@@ -142,8 +126,8 @@ def run_stage2_screen(screen, rows, config, *, workers=4, snapshot=None, quote_p
                "expected_date": expected.date().isoformat(), "universe": len(targets),
                "outcomes": dict(Counter(results["result"])), "reasons": dict(Counter(results["reason"])),
                "sectors": dict(ordered), "sector_order": [sector for sector, _ in ordered],
-               "ranked_universe": len(scores), "rs_basis": rs_label,
-               "rs_file": {"file": str(rs_path.resolve()), "sha256": sha256(rs_path)} if rs_path else None,
+               "ranked_universe": len(ratings), "rs_basis": rs_label, "rs_method": RS_METHOD,
+               "rs_source": rs_receipt["ratings"] if rs_receipt else None,
                "listing_snapshot": snapshot, "quote_snapshot": quote_capture,
                "price_sources": dict(Counter(results["price_source"].dropna())) if "price_source" in results else {},
                "cache_format": config.cache_format, "price_basis": config.price_basis}

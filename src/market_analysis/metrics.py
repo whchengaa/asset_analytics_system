@@ -7,10 +7,12 @@ import numpy as np
 import pandas as pd
 
 from .prices import average_volume, bollinger_bands, moving_average, relative_strength_index, simple_atr
+from .relative_strength import RS_LOOKBACKS
 
 TIMEFRAMES = ("daily", "weekly")
+RS_RATING_METRICS = frozenset(f"{timeframe}.rs_rating" for timeframe in TIMEFRAMES)
 MA_WINDOWS = (10, 20, 50, 150, 200)
-METRIC_VERSION = 4
+METRIC_VERSION = 5
 MARKET_CAP_USD = "fundamental.market_cap_usd"
 EPS_REVISION_30D = "fundamental.eps_revision_30d"
 FUNDAMENTAL_METRICS = {
@@ -23,7 +25,7 @@ BASE_METRICS = tuple(
     f"{timeframe}.{metric}"
     for timeframe in TIMEFRAMES
     for metric in (
-        "close", *(f"sma_{window}" for window in MA_WINDOWS), "rsi_14",
+        "close", *(f"sma_{window}" for window in MA_WINDOWS), "rsi_14", "rs_rating",
         "bb_20_2_middle", "bb_20_2_upper", "bb_20_2_lower",
     )
 )
@@ -52,6 +54,8 @@ def metric_definition(name):
     timeframe, _, expression = name.partition(".")
     if timeframe not in TIMEFRAMES:
         raise ValueError(f"Use daily.* or weekly.* for metric {name!r}")
+    if name in RS_RATING_METRICS:
+        return Metric(name, timeframe, "rs_rating", RS_LOOKBACKS, "rating", RS_LOOKBACKS[0] + 1)
     grail_units = {"raschke_confirmed": "count", "raschke_stop": "price",
                    "raschke_target": "price", "raschke_reward_risk": "ratio"}
     if timeframe == "daily" and expression in grail_units:
@@ -119,6 +123,8 @@ class MetricSeries:
 
     def series(self, metric):
         kind = metric.kind
+        if kind == "rs_rating":
+            raise ValueError("RS Rating requires the published Fred6724 session history")
         if kind.startswith("raschke_"):
             from .raschke import pullback_levels
 

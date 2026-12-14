@@ -14,8 +14,10 @@ import pandas as pd
 from .assets import audit_assets, consolidate_assets, sha256
 from .cache import CacheStore
 from .calendars import MarketClock, utc_timestamp
-from .metrics import BASE_METRICS, METRIC_VERSION, TIMEFRAMES, MetricSeries, metric_definition
+from .metrics import BASE_METRICS, METRIC_VERSION, RS_RATING_METRICS, TIMEFRAMES, MetricSeries, metric_definition
 from .prices import covered_price_bars, repair_split_prices
+from .relative_strength import RS_LOOKBACKS, RS_METHOD, RS_WEIGHTS
+from .rs_history import load_ratings, rating_receipt
 from .storage import atomic_parquet
 from .utils import atomic_json
 
@@ -47,21 +49,31 @@ class Target:
 
 
 class FeatureCache:
-    def __init__(self, config, root, scope, *, as_of=None):
+    def __init__(self, config, root, scope, *, as_of=None, market_as_of=None, rs_receipts=None):
         self.config = config
-        self.now = utc_timestamp(as_of)
+        if as_of is not None and market_as_of:
+            raise ValueError("Choose a historical cutoff or market cutoffs for a live build")
+        self.market_as_of = {market: utc_timestamp(cutoff)
+                             for market, cutoff in (market_as_of or {}).items()}
+        self.rs_receipts = rs_receipts
+        self.now = max(self.market_as_of.values()) if self.market_as_of else utc_timestamp(as_of)
         self.root = Path(root) / scope / config.price_basis
         if as_of is not None:
             self.root /= self.now.strftime("as_of_%Y%m%dT%H%M%S%fZ")
         self.prices = CacheStore(config)
         self.clock = MarketClock(self.now, "2000-01-01", config.close_delay_minutes)
 
+    def _clock(self, market):
+        return MarketClock(self.market_as_of.get(market, self.now), "2000-01-01",
+                           self.config.close_delay_minutes)
+
     def expected(self, market):
         if market == "unresolved":
             return None, None
-        daily = self.clock.latest_completed(market)
+        clock = self._clock(market) if market in self.market_as_of else self.clock
+        daily = clock.latest_completed(market)
         rule = "W-SUN" if market == "CRYPTO" else "W-FRI"
-        weeks = self.clock.completed_weeks(market, rule)
+        weeks = clock.completed_weeks(market, rule)
         weekly_date = weeks["session"].iloc[-1]
         return daily, weekly_date
 
@@ -90,7 +102,19 @@ class FeatureCache:
             raise ValueError("Daily and weekly metric coverage does not match the manifest")
         return frames[0].join(frames[1], validate="one_to_one"), manifest
 
-    def _calculate(self, target, signature, expected, metrics, clock):
+    def _rs_inputs(self, expected):
+        inputs, provenance = {}, {}
+        for market, (day, week) in expected.items():
+            receipt = rating_receipt(market) if self.rs_receipts is None else self.rs_receipts.get(market)
+            if receipt is None:
+                continue
+            frame = load_ratings(market, dates=(day, week), receipt=receipt)
+            inputs[market] = frame.set_index(["symbol", "session"]).rating
+            provenance[market] = {"rating_sha256": receipt["rating_sha256"], "benchmark": receipt["benchmark"],
+                                  "ratings": receipt["ratings"]}
+        return inputs, provenance
+
+    def _calculate(self, target, signature, expected, metrics, clock, rs_inputs=None):
         from .ingestion import cached_instrument
 
         row = {"symbol": target.symbol, "market": target.market, "asset_type": target.asset_type,
@@ -143,7 +167,14 @@ class FeatureCache:
                 series = MetricSeries(contiguous)
                 row[f"{timeframe}.usable_bars"] = len(contiguous)
                 for metric in metrics:
-                    if metric.timeframe == timeframe:
+                    if metric.timeframe != timeframe:
+                        continue
+                    if metric.kind == "rs_rating":
+                        if rs_inputs is not None and date == expected_day:
+                            rating = rs_inputs.get((target.symbol, expected_day.strftime("%Y-%m-%d")))
+                            if pd.notna(rating):
+                                row[metric.name] = int(rating)
+                    else:
                         row[metric.name] = series.latest(metric)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             row["error"] = str(exc)
@@ -166,13 +197,22 @@ class FeatureCache:
 
     def _build(self, targets, definitions, workers, batch_size, progress):
         previous, manifest = self.load()
-        required = {metric.name for metric in definitions}
-        current = manifest and manifest["metric_version"] == METRIC_VERSION
-        names = sorted(required | (set(manifest["metrics"]) if current else set()))
         expected = {market: self.expected(market) for market in sorted({t.market for t in targets})}
         dates = {market: [str(date.date()) if date is not None else None for date in pair]
                  for market, pair in expected.items()}
+        required = {metric.name for metric in definitions}
+        if self.market_as_of and manifest:
+            # A delayed daily job must never roll back a newer live snapshot.
+            if any(day and market in manifest["expected_dates"] and manifest["expected_dates"][market][0]
+                   and day < manifest["expected_dates"][market][0] for market, (day, _) in dates.items()):
+                return previous, manifest
+            required.update(manifest["metrics"])
+            definitions = tuple(metric_definition(name) for name in sorted(required))
+        current = manifest and manifest["metric_version"] == METRIC_VERSION
+        names = sorted(required | (set(manifest["metrics"]) if current else set()))
         signatures = {t.symbol: source_signature(self.prices, t.symbol) for t in targets}
+        rs_inputs, provenance = self._rs_inputs(expected)
+        rs_signatures = {market: entry["rating_sha256"] for market, entry in provenance.items()}
         scope = stable_hash([METRIC_VERSION, sorted(required), dates, [vars(t) for t in targets],
                              self.config.close_delay_minutes])[:24]
         checkpoint = self.root / "work" / scope
@@ -192,6 +232,9 @@ class FeatureCache:
                     and all(row.get(f"{tf}.expected_date") == date for tf, date in zip(TIMEFRAMES, expected_dates))
                     and all(row.get(f"{tf}.status") != "failed" for tf in TIMEFRAMES)):
                 prepared = set(row.get("prepared_metrics", "").split())
+                if row.get("rs_history_signature") != rs_signatures.get(target.market):
+                    prepared.difference_update(RS_RATING_METRICS)
+                    row = {**row, "prepared_metrics": " ".join(sorted(prepared))}
                 if required <= prepared:
                     reusable[target.symbol] = row
                     continue
@@ -216,13 +259,17 @@ class FeatureCache:
 
         def calculate(target):
             if not hasattr(thread, "clock"):
-                thread.clock = MarketClock(self.now, "2000-01-01", self.config.close_delay_minutes)
+                thread.clock = {}
+            key = target.market if target.market in self.market_as_of else None
+            if key not in thread.clock:
+                thread.clock[key] = self._clock(key)
             saved = partial.get(target.symbol, {})
             prepared = set(saved.get("prepared_metrics", "").split())
             needed = tuple(metric for metric in definitions if metric.name not in prepared)
             updated = self._calculate(target, signatures[target.symbol], expected[target.market],
-                                      needed, thread.clock)
-            return {**saved, **updated, "prepared_metrics": " ".join(sorted(prepared | required))}
+                                      needed, thread.clock[key], rs_inputs.get(target.market))
+            return {**saved, **updated, "prepared_metrics": " ".join(sorted(prepared | required)),
+                    "rs_history_signature": rs_signatures.get(target.market)}
 
         completed = {}
         with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -232,7 +279,7 @@ class FeatureCache:
                 completed.update((r["symbol"], r) for r in batch)
                 if progress:
                     progress(f"Prepared {len(completed)}/{len(jobs)} symbols; reused {len(reusable)}")
-        unstable = [s for s, signature in signatures.items() if source_signature(self.prices, s) != signature]
+        unstable = {symbol for symbol, signature in signatures.items() if source_signature(self.prices, symbol) != signature}
         if unstable:
             raise ValueError(f"Price sources changed for {len(unstable)} symbols during build; rerun to resume")
 
@@ -242,9 +289,11 @@ class FeatureCache:
             if name not in frame:
                 frame[name] = float("nan")
             frame[name] = pd.to_numeric(frame[name]).astype("float64")
-        return self._publish(frame, names, dates, checkpoint)
+        rs_rating = {"price_basis": "provider_close", "method": RS_METHOD, "markets": provenance,
+                     "lookback_sessions": dict(zip(RS_LOOKBACKS, RS_WEIGHTS, strict=True))}
+        return self._publish(frame, names, dates, checkpoint, rs_rating)
 
-    def _publish(self, frame, names, dates, checkpoint):
+    def _publish(self, frame, names, dates, checkpoint, rs_rating):
         generation = uuid4().hex
         folder = self.root / "generations" / generation
         metadata = [column for column in frame if "." not in column]
@@ -265,6 +314,7 @@ class FeatureCache:
             "expected_dates": dates, "symbols": len(frame), "sha256": hashes, "coverage": counts,
             "close_delay_minutes": self.config.close_delay_minutes,
             "availability": {name: int(frame[name].notna().sum()) for name in names},
+            "rs_rating": rs_rating,
         }
         atomic_json(folder / "manifest.json", manifest)
         tables = [folder / f"{timeframe}.parquet" for timeframe in TIMEFRAMES]

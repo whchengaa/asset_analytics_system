@@ -15,6 +15,7 @@ from market_analysis.feature_cache import FeatureCache, Target
 from market_analysis.instruments import Instrument
 from market_analysis.market_caps import market_cap_frame
 from market_analysis.metrics import MARKET_CAP_USD, MetricSeries, metric_definition
+from market_analysis.relative_strength import fred_ratings, fred_scores
 from market_analysis.screen_rules import evaluate_rule, validate_rule
 
 
@@ -98,6 +99,44 @@ class FeatureTests(unittest.TestCase):
         self.assertTrue(pd.isna(evaluate_rule(rule, frame).iloc[0]))
         valid = {"any": [rule, {"metric": "daily.close", "op": ">", "value": 100}]}
         self.assertTrue(evaluate_rule(valid, frame).iloc[0])
+
+    def test_rs_rating_uses_last_completed_week_and_invalidates_on_history_change(self):
+        config = replace(self.config, as_of="2026-04-01T23:00:00Z")
+        cache = FeatureCache(config, self.root / "features", "test", as_of=config.as_of)
+        prices = bars(self.raw.index, pd.Series(100., index=self.raw.index))
+        self.store.save(self.item, prices, {})
+        saved = pd.DataFrame({"symbol": ["TEST", "TEST"], "session": ["2026-03-27", "2026-04-01"],
+                              "rating": [61, 84]})
+        with patch("market_analysis.feature_cache.rating_receipt", return_value=None):
+            first, manifest = cache.build(self.targets)
+        self.assertTrue(pd.isna(first.at["TEST", "daily.rs_rating"]))
+        self.assertEqual(manifest["rs_rating"]["markets"], {})
+        receipt = {"rating_sha256": "first", "benchmark": {"symbol": "^GSPC"}, "ratings": "frozen"}
+        with patch("market_analysis.feature_cache.rating_receipt", return_value=receipt), \
+                patch("market_analysis.feature_cache.load_ratings", return_value=saved):
+            frame, manifest = cache.build(self.targets)
+        self.assertEqual(frame.at["TEST", "daily.rs_rating"], 84)
+        self.assertEqual(frame.at["TEST", "weekly.rs_rating"], 61)
+        self.assertEqual(frame.at["TEST", "weekly.date"], "2026-03-27")
+        with patch("market_analysis.feature_cache.rating_receipt", return_value={**receipt, "rating_sha256": "second"}), \
+                patch("market_analysis.feature_cache.load_ratings", return_value=saved.iloc[:1]), \
+                patch.object(cache, "_calculate", wraps=cache._calculate) as call:
+            corrected, _ = cache.build(self.targets)
+        self.assertEqual({m.name for m in call.call_args.args[3]}, {"daily.rs_rating", "weekly.rs_rating"})
+        self.assertTrue(pd.isna(corrected.at["TEST", "daily.rs_rating"]))
+        self.assertEqual(corrected.at["TEST", "weekly.rs_rating"], 61)
+
+    def test_fred_rating_has_exact_bands_and_uses_verified_ipo_history(self):
+        sessions = pd.bdate_range("2026-01-02", periods=64)
+        benchmark = pd.Series(100., index=sessions)
+        closes = pd.DataFrame({"NEW": benchmark, "UNKNOWN": benchmark})
+        closes.iloc[-1] = 200
+        scores = fred_scores(closes, benchmark, short_history=["NEW"])
+        self.assertTrue(scores.UNKNOWN.isna().all())
+        self.assertEqual(scores.NEW.iloc[-1], 200)
+        self.assertEqual(fred_ratings([10, 99.04, 117.11, 195.93, 200],
+                                      [195.93, 117.11, 99.04, 91.66, 80.96, 53.64, 24.86]).tolist(),
+                         [1, 70, 90, 99, 99])
 
     def test_current_week_can_remain_unfinished_and_cache_reads_verified_bytes(self):
         config = replace(self.config, as_of="2026-04-01T21:30:00Z", close_delay_minutes=0)

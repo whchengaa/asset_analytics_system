@@ -76,6 +76,7 @@ def build_parser():
     render.add_argument("arguments", nargs=argparse.REMAINDER)
     assets = commands.add_parser("assets", help="Audit or deduplicate local captured data/charts")
     assets.add_argument("action", choices=["audit", "consolidate"])
+    assets.add_argument("--paths", nargs="+", type=Path, help="Limit the operation to the listed project assets")
     stocks = commands.add_parser("stocks", help="Refresh prices, market caps and valuations for the saved stock universe")
     stocks.add_argument("action", choices=["update"])
     stocks.add_argument("--config", type=Path, default=CONFIG_DIR / "universe.toml")
@@ -108,8 +109,10 @@ def build_parser():
     from .qualitative.cli import add_commands as add_knowledge_commands
 
     from . import publications
+    from .rs_history import add_arguments as add_rs_arguments
 
     publications.add_commands(commands)
+    add_rs_arguments(commands.add_parser("rs-ratings", help="Build the canonical Fred6724 RS Rating history"))
     add_knowledge_commands(commands)
     return parser
 
@@ -123,6 +126,10 @@ def main(argv=None):
         render(argv[1:])
         return 0
     args = build_parser().parse_args(argv)
+    if args.command == "rs-ratings":
+        from .rs_history import run_history
+
+        return run_history(args)
     if args.command == "chart-viewer":
         from .chart_viewer import serve
 
@@ -339,7 +346,8 @@ def main(argv=None):
     elif args.command == "assets":
         from .assets import audit_assets, consolidate_assets
 
-        result = consolidate_assets() if args.action == "consolidate" else audit_assets()
+        paths = [project_output(path) for path in args.paths] if args.paths else None
+        result = consolidate_assets(paths=paths) if args.action == "consolidate" else audit_assets(paths=paths)
         print(json.dumps(result, indent=2))
         return int(bool(result.get("errors")))
     if args.command in {"context", "charts"}:

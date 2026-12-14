@@ -61,8 +61,6 @@ def add_commands(commands):
                                 help="Historical trader runs default to verified_by_cutoff")
             parser.add_argument("--trader-method", choices=("brandt", "oneil", "ryan"),
                                 help="Method to chart from a saved trader batch")
-            parser.add_argument("--rs-ratings", type=Path,
-                                help="Official IBD ratings CSV with symbol, session and rs_rating for a [stage2] screen")
     parser = commands.add_parser("research", help="Run a watchlist report or a universe screening workflow")
     parser.add_argument("profile", help="Profile name from --profiles")
     parser.add_argument("--profiles", type=Path, default=CONFIG_DIR / "research_profiles.toml")
@@ -110,8 +108,12 @@ def _profile_selection(profile, loader=load_rows):
 
 
 def _targets(profile, cache):
+    return targets_from_rows(_profile_selection(profile), cache)
+
+
+def targets_from_rows(rows, cache):
     targets = []
-    for row in _profile_selection(profile):
+    for row in rows:
         symbol = row["symbol"]
         if not re.fullmatch(r"[A-Z0-9^][A-Z0-9.^=\-]*", symbol):
             raise ValueError(f"Invalid symbol in saved universe: {symbol!r}")
@@ -330,7 +332,8 @@ def run(args):
     if args.command == "metrics" and args.action == "list":
         for name in BASE_METRICS:
             metric = metric_definition(name)
-            print(f"{name:<30} {metric.unit:<8} {metric.minimum_bars} bars")
+            history = "daily closes" if metric.kind == "rs_rating" else "bars"
+            print(f"{name:<30} {metric.unit:<8} {metric.minimum_bars} {history}")
         print("Extra patterns: sma_N, rsi_N, bb_N_K_upper/middle/lower, sma_N_change_L,")
         print("sma_cross_FAST_above_SLOW, close_above_sma_N_COUNT, atr_N, prior_high_N,")
         print("return_N, up_days_N, green_candles_N, volume, volume_ratio_N (prefix daily. or weekly.)")
@@ -339,7 +342,7 @@ def run(args):
             print(f"{name} (point-in-time dataset)")
         return 0
     if args.command == "screen":
-        stage2_inputs = (args.universe_snapshot, args.supplemental_quotes, args.rs_ratings)
+        stage2_inputs = (args.universe_snapshot, args.supplemental_quotes)
         if args.action == "chart":
             if args.run_dir is None:
                 raise ValueError("--run-dir is required for screen chart")
@@ -362,7 +365,6 @@ def run(args):
             raise ValueError("--run-dir and --output require screen chart")
         screen = load_screen(_screen_path(args.name))
         if (args.universe_snapshot and not (screen.stage2 or screen.trader or screen.martin_luk)
-                or args.rs_ratings and screen.stage2 is None
                 or args.supplemental_quotes and not (screen.stage2 or screen.martin_luk)
                 or any(stage2_inputs) and args.action == "validate"):
             raise ValueError("The supplied input files are incompatible with this screen or action")
@@ -438,7 +440,7 @@ def run(args):
         rows, snapshot = (listing_snapshot(args.universe_snapshot) if args.universe_snapshot
                           else (_profile_selection(profile), None))
         run_stage2_screen(screen, rows, config, workers=profile.get("metric_workers", 2), snapshot=snapshot,
-                          quote_path=args.supplemental_quotes, rs_path=args.rs_ratings,
+                          quote_path=args.supplemental_quotes,
                           symbol=args.symbol.strip().upper() if args.action == "explain" else None)
         return 0
     if args.command == "screen" and (screen.patterns is not None or screen.candle_reversal is not None):

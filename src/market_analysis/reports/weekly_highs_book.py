@@ -40,6 +40,7 @@ from ..screen_history import frozen_instrument, sector_order
 from ..storage import atomic_csv
 from ..utils import atomic_json
 from .weekly_highs_industry import SHORT_INDUSTRIES, add_chart_industries, clean_label
+from .weekly_highs_rs import RS_TITLE, prepare_rs_ratings
 from .weekly_highs_screen import GROUPS, WINDOWS, WeeklyHighClock
 
 SIZE = landscape(A3)
@@ -84,7 +85,7 @@ def base(doc, number, label):
     pdf_text(doc, WIDTH - MARGIN, 19, str(number), 9, MUTED, right=True)
 
 
-def cover(doc, label, dated, order, coverage, quality, fx):
+def cover(doc, label, dated, order, coverage, quality, fx, *, rs_rating=False):
     base(doc, 1, label)
     pdf_text(doc, MARGIN, HEIGHT - 55, label.upper(), 15, ACCENT, bold=True)
     pdf_text(doc, MARGIN, HEIGHT - 111, "Weekly highs with rising moving averages", 44, bold=True)
@@ -97,6 +98,7 @@ def cover(doc, label, dated, order, coverage, quality, fx):
     ath = sum(r["ath"] for r in order)
     pdf_text(doc, left, HEIGHT - 215, f"{num:,} {'match' if num == 1 else 'matches'}", 25, bold=True)
     pdf_text(doc, left, HEIGHT - 247, f"{ath:,} all-time highs     /     {num-ath:,} 52-week highs only", 14, ACCENT)
+    indicator = RS_TITLE if rs_rating else "RSI(14)"
     rules = [
         "A traded intraday high this week reached the trailing 52-week high.",
         "Week means Monday through the last completed session of the same week.",
@@ -104,7 +106,7 @@ def cover(doc, label, dated, order, coverage, quality, fx):
         "Each of those SMAs must be above its level five trading sessions earlier.",
         "All-time highs refer to the maximum available in the split-adjusted cache.",
         "Ties at the prior record qualify. The two high groups are disjoint.",
-        "Charts show daily candles, Bollinger Bands, volume with its 50-day average, and RSI(14).",
+        f"Charts show daily candles, Bollinger Bands, volume with its 50-day average, and {indicator}.",
         "The dot marks the qualifying high. Each card lists the three SMA changes.",
         "A late-starting 200-day SMA is marked where the required closing prices become available.",
     ]
@@ -127,6 +129,11 @@ def cover(doc, label, dated, order, coverage, quality, fx):
         details.append(f"Chart headings show {detail.lower()} where it adds detail to the sector.")
     if fx:
         details.append("Cached FX dates used for USD comparisons: " + fx + ".")
+    if rs_rating:
+        details.extend([
+            "RS Rating runs from 1 to 99 and uses Fred6724's method with market-specific cutoffs.",
+            "It compares weighted 3-, 6-, 9- and 12-month performance with the market benchmark.",
+        ])
     for i, line in enumerate(rules):
         pdf_text(doc, left, HEIGHT - 282 - i * 22, line, 11, MUTED)
     pdf_text(doc, left, HEIGHT - 484, "Cache coverage and ranking", 18, bold=True)
@@ -171,9 +178,10 @@ def size_label(row):
             return f"{row['size_label']} US${amount / scale:,.2f}{suffix}"
 
 
-def job_init(config, history_start=None):
-    global cache, book_config, clock
+def job_init(config, history_start=None, rs_ratings=None):
+    global cache, book_config, clock, book_rs
     book_config = config
+    book_rs = rs_ratings
     cache = CacheStore(config)
     warmup_start = config.history_start(utc_timestamp(config.as_of))
     history_start = min(pd.Timestamp(history_start), warmup_start) if history_start else warmup_start
@@ -214,7 +222,8 @@ def plot_panel(fig, panel, report, row):
         raise ValueError(f"Screen and chart values differ for {symbol}")
 
     cap = size_label(row)
-    plot_stock(report, symbol, "daily", figure=panel, title_suffix=cap)
+    lower_panel = book_rs[symbol] if book_rs is not None else None
+    plot_stock(report, symbol, "daily", figure=panel, title_suffix=cap, lower_panel=lower_panel)
     title = panel.texts[0]
     title.set_parse_math(False)
     title.set_text("  |  ".join(filter(None, (symbol, row["name"], industry_label(row), cap))))
@@ -235,15 +244,15 @@ def plot_panel(fig, panel, report, row):
                  facecolor=BACKGROUND, edgecolor=group_color, linewidths=1.2, zorder=10)
     for aux in panel.axes[1:]:
         aux.set_ylabel("")
-    rsi = panel.axes[-1]
-    rsi.xaxis.set_major_locator(MaxNLocator(nbins=6, integer=True))
-    for i, label in enumerate(rsi.texts):
+    lower_ax = panel.axes[-1]
+    lower_ax.xaxis.set_major_locator(MaxNLocator(nbins=6, integer=True))
+    for i, label in enumerate(lower_ax.texts):
         label.set_position((0 if i == 0 else .055, 1.04))
     sma = visible["SMA_200"]
     if pd.isna(sma.iloc[0]):
         start = sma.first_valid_index()
-        rsi.text(1, 1.04, f"MA200 starts {start:%b %d}", transform=rsi.transAxes, va="bottom",
-                 ha="right", fontsize=8, color=MUTED)
+        lower_ax.text(1, 1.04, f"MA200 starts {start:%b %d}", transform=lower_ax.transAxes, va="bottom",
+                      ha="right", fontsize=8, color=MUTED)
 
 
 def sheet(job):
@@ -295,18 +304,24 @@ def plan(frame, label):
     return entries, tasks
 
 
-def verify(path, entries, tasks):
+def verify(path, entries, tasks, *, rs_rating=False):
     book = PdfReader(path)
     partial_ma200 = 0
     assert len(book.pages) == 1 + len(entries) + len(tasks)
     assert all(float(p.mediabox.width) > float(p.mediabox.height) for p in book.pages)
+    if rs_rating:
+        assert "RS Rating runs from 1 to 99" in book.pages[0].extract_text()
     for entry in entries:
         assert entry["sector"] in book.pages[entry["page"] - 1].extract_text()
     for number, _, sector, _, rows in tasks:
         page = book.pages[number - 1].extract_text()
         partial_ma200 += page.count("MA200 starts ")
         assert 0 < len(rows) <= CAPACITY and page.count("MAVOL50D") == len(rows)
-        assert page.count("5D SMA") == len(rows) and page.count("RSI14") == len(rows)
+        assert page.count("5D SMA") == len(rows)
+        if rs_rating:
+            assert len(re.findall(r"RS Rating (?:[0-9]{1,2}|N/A)\s*\|", page)) == len(rows)
+        else:
+            assert page.count("RSI14") == len(rows)
         # Matplotlib preserves the glyphs, while PDF extraction can insert
         # spaces at kerning boundaries (for example LTH may extract as L TH).
         compact = [re.sub(r"\s+", "", line) for line in page.splitlines()]
@@ -321,7 +336,7 @@ def verify(path, entries, tasks):
             "sha256": sha256(path), "sectors": entries}
 
 
-def front_matter(frame, results, label, dates, fx, entries):
+def front_matter(frame, results, label, dates, fx, entries, *, rs_rating=False):
     fonts = Path(get_data_path()) / "fonts" / "ttf"
     registerFont(TTFont(SANS, fonts / "DejaVuSans.ttf"))
     registerFont(TTFont(BOLD, fonts / "DejaVuSans-Bold.ttf"))
@@ -336,16 +351,16 @@ def front_matter(frame, results, label, dates, fx, entries):
                "unverified_max": int((frame["group"].eq(GROUPS[0]) & ~frame["maximum_history_checked"].eq(True)).sum())}
     if "industry_or_exposure" in frame:
         quality["industry_shown"] = sum(bool(industry_label(row)) for row in frame.to_dict("records"))
-    cover(doc, label, dates, entries, coverage, quality, fx)
+    cover(doc, label, dates, entries, coverage, quality, fx, rs_rating=rs_rating)
     for entry in entries:
         divider(doc, label, entry)
     doc.save()
     return PdfReader(buffer), {"coverage": coverage, **quality}
 
 
-def build_pdf(destination, frame, results, label, dates, fx, executor):
+def build_pdf(destination, frame, results, label, dates, fx, executor, *, rs_rating=False):
     entries, tasks = plan(frame, label)
-    headers, quality = front_matter(frame, results, label, dates, fx, entries)
+    headers, quality = front_matter(frame, results, label, dates, fx, entries, rs_rating=rs_rating)
     writer = PdfWriter()
     writer.add_metadata({"/Title": f"{label} | Weekly highs with rising moving averages"})
     writer.add_page(headers.pages[0])
@@ -360,7 +375,7 @@ def build_pdf(destination, frame, results, label, dates, fx, executor):
         writer.add_page(page.pages[0])
         writer.reset_translation(page)
     writer.write(destination)
-    return {**verify(destination, entries, tasks), **quality}
+    return {**verify(destination, entries, tasks, rs_rating=rs_rating), **quality}
 
 
 def refine_sectors(enriched, now):
@@ -388,7 +403,7 @@ def refine_sectors(enriched, now):
     return enriched
 
 
-def build(run, work, workers, *, reuse_metadata=False):
+def build(run, work, workers, *, reuse_metadata=False, rs_rating=False):
     summary = read_json(run / "run.json")
     now = utc_timestamp(summary["as_of"])
     config = ReportConfig(as_of=summary["as_of"], price_basis="provider_close", data_mode="cache_only")
@@ -421,9 +436,10 @@ def build(run, work, workers, *, reuse_metadata=False):
                                     ascending=[True, True, False, True, False, True], na_position="last")
     atomic_csv(enriched, run / "ranked-matches.csv", index=False)
     atomic_json(run / "metadata.json", {"sources": receipts, "fx": rates})
+    ratings = prepare_rs_ratings(run, config, summary, enriched) if rs_rating else None
     checks = {}
     work.mkdir(parents=True, exist_ok=True)
-    with ProcessPoolExecutor(workers, initializer=job_init, initargs=(config,)) as executor:
+    with ProcessPoolExecutor(workers, initializer=job_init, initargs=(config, None, ratings)) as executor:
         for region, (name, markets, _) in REGIONS.items():
             for kind, kind_label in KIND.items():
                 subset = enriched.loc[enriched["region"].eq(region) & enriched["asset_type"].eq(kind)]
@@ -436,7 +452,8 @@ def build(run, work, workers, *, reuse_metadata=False):
                 periods = sorted({(summary["dates"][m]["first"], summary["dates"][m]["end"]) for m in markets})
                 dates = " / ".join(f"{pd.Timestamp(a):%b %d} to {pd.Timestamp(b):%b %d, %Y}" for a, b in periods)
                 fx = ", ".join(f"{c} {rates[c]['date']}" for c in sorted(set(subset["size_currency"].dropna()) - {"USD"}))
-                checks[stem] = build_pdf(work / f"{stem}.pdf", subset, universe, label, dates, fx, executor)
+                checks[stem] = build_pdf(work / f"{stem}.pdf", subset, universe, label, dates, fx, executor,
+                                         rs_rating=rs_rating)
                 print(f"Verified {label}: {checks[stem]['pages']} pages", flush=True)
                 atomic_json(run / "books.json", checks)
 
@@ -446,12 +463,13 @@ def main():
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--workers", type=int, default=6)
     parser.add_argument("--reuse-metadata", action="store_true")
+    parser.add_argument("--rs-rating", action="store_true", help="Plot Fred6724 RS Ratings in the lower panel")
     args = parser.parse_args()
     if Path(args.run_id).name != args.run_id or args.run_id in {"", ".", ".."}:
         parser.error("Supply a single run directory name")
     run = project_output(OUTPUT_DIR / "runs/weekly-highs" / args.run_id)
     work = project_output(OUTPUT_DIR / "work/weekly-highs" / args.run_id)
-    build(run, work, args.workers, reuse_metadata=args.reuse_metadata)
+    build(run, work, args.workers, reuse_metadata=args.reuse_metadata, rs_rating=args.rs_rating)
 
 
 if __name__ == "__main__":

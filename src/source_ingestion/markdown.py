@@ -143,8 +143,32 @@ def render(capture, source, entries, output, ocr=None, *, validation=None):
                 fenced(record["text"] or empty_text),
                 "",
             ]
+        body_verification = record.get("body_verification")
+        if body_verification:
+            lines += [
+                f"Body capture status: {body_verification['status']}. {body_verification.get('reason', '')}",
+                "",
+            ]
+        variation = record.get("feed_preview_variation")
+        if variation:
+            variation_text = (
+                f"Feed card: {variation.get('feed_excerpt', '')}\n"
+                f"Detail page: {variation.get('detail_excerpt', '')}"
+            )
+            lines += ["Feed-preview variation (near end):", fenced(variation_text), ""]
+        media_verification = record.get("media_verification")
+        if media_verification:
+            lines += [
+                f"Media capture status: {media_verification['status']}. {media_verification.get('reason', '')}",
+                "",
+            ]
         verification = record["verification"]
-        lines += [f"Capture status: {verification['status']}. {verification.get('reason', '')}", ""]
+        record_reason = (
+            "See separate body and media statuses above."
+            if body_verification or media_verification
+            else verification.get("reason", "")
+        )
+        lines += [f"Capture status: {verification['status']}. {record_reason}", ""]
         if verification.get("basis"):
             lines += [f"Verification basis: {verification['basis']}", ""]
         quoted = record.get("quote", {})

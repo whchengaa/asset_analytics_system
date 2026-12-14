@@ -19,7 +19,8 @@ from .discovery.settings import load_settings
 from .paths import run_root
 from .patterns import pattern_asset_type
 from .screen_history import SYMBOL, verified_us_history
-from .stage2 import relative_strength_score
+from .relative_strength import RS_METHOD
+from .rs_history import load_ratings, rating_receipt
 from .storage import atomic_csv
 from .trader_fundamentals import growth_fields, statement_inputs
 from .trader_patterns import brandt_signals, growth_signals
@@ -105,7 +106,7 @@ def _market_evidence(store, sessions, revision_cutoff=None):
 
 
 def _evaluate_growth(hit, row, settings, market):
-    gates = {"rs_proxy": (row.get("rs_proxy"), settings.min_rs_rank),
+    gates = {"rs_rating": (row.get("rs_rating"), settings.min_rs_rank),
              "industry_proxy": (-(row.get("industry_proxy", math.nan)), -settings.max_industry_rank)}
     if settings.method == "oneil":
         gates.update({field: (row.get(field), settings.min_growth) for field in
@@ -130,21 +131,19 @@ def _evaluate_growth(hit, row, settings, market):
 
 def _rankings(records, facts):
     price = pd.DataFrame(records.values()).set_index("symbol")
-    if "rs_score" not in price:
+    if "return_126" not in price:
         return
-    price["rs_proxy"] = _percentile(price["rs_score"])
     leaders = price.dropna(subset=["return_126"]).loc[lambda f: f["industry"].ne("unknown")]
     groups = (leaders.groupby(["industry", "issuer"])["return_126"].median()
               .groupby(level="industry").agg(["size", "median"]))
     ranks = groups.loc[groups["size"].ge(5), "median"].rank(ascending=False, method="min")
     price["industry_proxy"] = price["industry"].map(ranks)
-    for name in ("rs_proxy", "industry_proxy"):
-        for symbol, value in price[name].dropna().items():
-            records[symbol][name] = float(value)
+    for symbol, value in price["industry_proxy"].dropna().items():
+        records[symbol]["industry_proxy"] = float(value)
     for symbol, group in facts.groupby("symbol"):
         records[symbol].update(growth_fields(group))
     eps = pd.DataFrame({s: [r.get(c, math.nan) for c in ("eps_yoy", "prior_eps_yoy", "eps_cagr")]
-                        for s, r in records.items() if "rs_proxy" in r}).T.dropna()
+                        for s, r in records.items() if "return_126" in r}).T.dropna()
     if not eps.empty:
         for symbol, value in _percentile(eps.rank(method="average", pct=True).mean(axis=1)).items():
             records[symbol]["eps_proxy"] = float(value)
@@ -179,6 +178,9 @@ def run_trader_screens(screens, rows, config, *, workers=2, symbol=None, listing
     store = CacheStore(config)
     need_growth = any(s.trader.method != "brandt" for s in screens)
     discovery = load_settings() if need_growth else None
+    rs_receipt = rating_receipt("US") if need_growth else None
+    rs_ratings = (load_ratings("US", dates=(expected,), receipt=rs_receipt).set_index("symbol").rating.to_dict()
+                  if need_growth else {})
 
     def evaluate(row):
         context, history = verified_us_history(row, store, sessions, {}, identity_reason="unverified_stock_identity",
@@ -189,8 +191,9 @@ def run_trader_screens(screens, rows, config, *, workers=2, symbol=None, listing
         item, bars, _ = history
         bars = bars.tail(473)
         context["close"] = float(bars.Close.iloc[-1])
+        if item.symbol in rs_ratings:
+            context["rs_rating"] = int(rs_ratings[item.symbol])
         if need_growth and len(bars) >= 253:
-            context["rs_score"] = relative_strength_score(bars.Close.to_numpy())
             context["return_126"] = float(bars.Close.iloc[-1]/bars.Close.iloc[-127]-1)
             profile, _, _ = classifications(discovery, item, clock.now, archived_cap={})
             context.update({k: profile[k] for k in ("industry", "issuer", "classification_sha256")})
@@ -262,9 +265,10 @@ def run_trader_screens(screens, rows, config, *, workers=2, symbol=None, listing
             "outcomes": dict(Counter(r["result"] for r in results)), "match_stages": stages,
             "reasons": dict(Counter(r["reason"] for r in results)),
             "rank_coverage": {n: sum(n in r for r in records.values())
-                              for n in ("rs_proxy", "eps_proxy", "industry_proxy")},
+                              for n in ("rs_rating", "eps_proxy", "industry_proxy")},
             "market_proxy_uptrend": market, "market_proxy_inputs": proxies if settings.method == "oneil" else {},
-            "official_ratings_used": False, "sponsorship_used": False, "fundamental_commits": commits,
+            "rs_method": RS_METHOD if need_growth else None, "rs_source": rs_receipt["ratings"] if rs_receipt else None,
+            "sponsorship_used": False, "fundamental_commits": commits,
             "fundamental_coverage": {n: sum(pd.notna(r.get(n)) for r in records.values()) for n in
                                      ("eps_yoy", "sales_yoy", "annual_eps_yoy_3", "roe_proxy", "eps_cagr")},
         }

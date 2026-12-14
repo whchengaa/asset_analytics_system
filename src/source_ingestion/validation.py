@@ -124,8 +124,25 @@ def validate(capture, source, entries, *, markdown=None, ocr=None):
                 errors.append(f"Ordered text does not match the captured body: {record['id']}")
     unresolved = [r["id"] for r in capture["records"] if r["verification"]["status"] != "verified"]
     undated = [r["id"] for r in capture["records"] if not r.get("published_at")]
-    if unresolved:
-        warnings.append(f"{len(unresolved)} posts lack full detail verification")
+    unresolved_body_posts = [
+        r["id"] for r in capture["records"]
+        if r.get("body_verification") and r["body_verification"].get("status") != "verified"
+    ]
+    unresolved_media_posts = [
+        r["id"] for r in capture["records"]
+        if r.get("media_verification") and r["media_verification"].get("status") != "verified"
+    ]
+    classified = {
+        r["id"] for r in capture["records"]
+        if r.get("body_verification") or r.get("media_verification")
+    }
+    unclassified = [post_id for post_id in unresolved if post_id not in classified]
+    if unresolved_body_posts:
+        warnings.append(f"{len(unresolved_body_posts)} posts have unresolved body text")
+    if unresolved_media_posts:
+        warnings.append(f"{len(unresolved_media_posts)} posts have unresolved media attachments")
+    if unclassified:
+        warnings.append(f"{len(unclassified)} posts lack full detail verification")
     unresolved_quotes = [
         r["id"]
         for r in capture["records"]
@@ -199,6 +216,8 @@ def validate(capture, source, entries, *, markdown=None, ocr=None):
         "assets": len(entries),
         "missing_images": missing,
         "unresolved_posts": unresolved,
+        "unresolved_body_posts": unresolved_body_posts,
+        "unresolved_media_posts": unresolved_media_posts,
         "undated_posts": undated,
         "complete": not errors and not warnings,
     }

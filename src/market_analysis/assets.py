@@ -112,7 +112,9 @@ def _candidates(root, paths=None, *, registered=None):
         }:
             yield p, "chart"
         elif p.suffix == ".parquet":
-            kind = "metrics" if relative.parts[:2] == ("data", "feature_cache") else "price"
+            metrics = (relative.parts[:2] == ("data", "feature_cache")
+                       or relative.parts[:3] == ("output", "runs", "rs-ratings"))
+            kind = "metrics" if metrics else "price"
             yield p, kind
         elif p.suffix == ".csv" and relative.parts[0] in {"data", "output"}:
             with p.open(encoding="utf-8-sig") as stream:

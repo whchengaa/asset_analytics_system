@@ -79,10 +79,7 @@ def _front_matter(path, summary, sectors, pages, qualified):
     if y < 216:
         raise ValueError("The sector table exceeds the cover's available height")
     _line(doc, 178)
-    if summary["rs_file"] is None:
-        rs_note = "Relative strength uses a cross-sectional price-return percentile as a proxy for IBD's proprietary rating."
-    else:
-        rs_note = "The relative-strength gate uses the supplied session-dated IBD ratings."
+    rs_note = f"The relative-strength gate uses the saved session's {summary['rs_basis']}."
     overlay_matches = int(qualified.get("price_source", pd.Series(dtype=str)).eq("Yahoo + TradingView").sum())
     for index, note in enumerate((
         "The screen requires the Trend Template, a recent Stage 1 base and price/volume evidence of the advance.",
@@ -122,8 +119,7 @@ def _methodology(doc, summary):
             f"Close > 50-day SMA > 150-day SMA > 200-day SMA. Five-session samples of the 200-day SMA must rise over {s.sma_rise_sessions} sessions.",
             f"Close is at least {s.min_above_52w_low:.0%} above the 252-session intraday low and at most {s.max_below_52w_high:.0%} below the intraday high. RS must be {s.min_rs} or higher.",
             f"A rising 200-day SMA over {s.preferred_sma_rise_sessions} sessions and RS in the 80s or 90s are preferences.",
-            f"The price-return proxy weights the trailing 63-, 126-, 189- and 252-session returns 40/20/20/20 across {summary['ranked_universe']:,} covered listings."
-            if summary["rs_file"] is None else "The screen uses the supplied IBD ratings on the stated session.",
+            f"{summary['rs_basis']} is available for {summary['ranked_universe']:,} listings in the saved run.",
         ]),
         ("Stage 1 base and transition", [
             f"Use {s.base_weeks} complete weeks. Weekly closes straddle the 200-day SMA, with median distance at most {s.max_median_base_ma_distance:.0%} and SMA change at most {s.max_base_ma_change:.0%}.",
@@ -246,7 +242,7 @@ def chart_stage2_screen(folder, destination, config):
             report.frames = frames
             report.records = {symbol: {"Status": "fresh"} for symbol in frames}
             individual = []
-            rs_label = "RS proxy" if summary["rs_file"] is None else "IBD RS"
+            rs_label = summary["rs_basis"]
             for index, row in enumerate(rows, 1):
                 output = root / f"chart-{index:04}.pdf"
                 _chart(report, row, output, rs_label)
